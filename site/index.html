@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Topform Logs</title>
+  <meta name="description" content="Find your character and see how you did on every boss.">
+  <link rel="stylesheet" href="style.css?v=dev">
+  <script>const whTooltips = { colorLinks: true, iconizeLinks: true, renameLinks: true };</script>
+  <script src="https://wow.zamimg.com/js/tooltips.js" async></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#"><span class="logo">⚔</span><span>Topform Logs</span></a>
+      <form class="top-search" id="top-search" hidden><input type="text" class="search" placeholder="Find a raider" aria-label="Find a raider" autocomplete="off"><div class="hits" hidden></div></form>
+      <div class="top-right"><button class="icon-btn" id="theme" title="Switch light/dark theme" aria-label="Switch light/dark theme">☀</button></div>
+    </div>
+  </header>
+  <main id="view"><p class="empty">Loading…</p></main>
+  <div id="toast" class="toast" hidden></div>
+  <script src="calc.js?v=dev"></script>
+  <script src="compare.js?v=dev"></script>
+  <script src="app.js?v=dev"></script>
+</body>
+</html>

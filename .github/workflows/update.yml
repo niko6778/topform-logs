@@ -1,0 +1,51 @@
+# Henter nye logs og udgiver siden på gh-pages-grenen.
+name: Update logs
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+concurrency:
+  group: update
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get the data from last time
+        run: |
+          mkdir -p pub/data
+          # Findes grenen, SKAL hentningen lykkes – ellers ville vi udgive uden de gamle data
+          if git ls-remote --exit-code --heads origin gh-pages; then
+            git fetch --depth 1 origin gh-pages
+            git archive FETCH_HEAD data | tar -x -C pub
+          fi
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Read Warcraft Logs
+        id: fetch
+        continue-on-error: true
+        env:
+          WCL_ID: ${{ secrets.WCL_ID }}
+          WCL_SECRET: ${{ secrets.WCL_SECRET }}
+          LOGS_URL: ${{ secrets.LOGS_URL }}
+        run: node tools/fetch.mjs pub/data
+      - name: Publish
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          cp -r site/. pub/ && touch pub/.nojekyll
+          sed -i "s/?v=dev/?v=${GITHUB_SHA::8}/g" pub/index.html
+          cd pub && git init -q -b gh-pages
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A && git commit -qm "Update logs"
+          git push -qf "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}" gh-pages
+      - name: Fail if reading Warcraft Logs failed
+        if: steps.fetch.outcome == 'failure'
+        run: exit 1
