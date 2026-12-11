@@ -355,3 +355,17 @@ p.how { font-size: 12px; color: var(--muted); margin: 3px 0 10px; line-height: 1
 .act-row i { height: 12px; border-radius: 3px; background: rgba(79, 195, 247, var(--a)); }
 .act-row i.dip { background: rgba(255, 100, 90, .7); }
 @media (min-width: 700px) { .act-row { grid-template-columns: 6.9% repeat(12, 1fr); padding-right: 1.6%; } }
+/* Class guides */
+.guide-pick .row.wrap { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { display: inline-block; padding: 4px 10px; border: 1px solid var(--line-2); border-radius: 999px; font-size: 12.5px; color: var(--text); text-decoration: none; }
+.chip.small { padding: 2px 8px; font-size: 11.5px; margin: 2px 4px 2px 0; }
+.chip:hover { border-color: var(--accent); }
+.chip.on { background: var(--info-bg); border-color: var(--accent); font-weight: 600; }
+.class-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px 14px; margin-top: 12px; }
+.class-grid > div > b { display: block; font-size: 12.5px; margin-bottom: 2px; }
+.bar { height: 8px; background: var(--slot); border-radius: 4px; overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--accent); border-radius: 4px; }
+.ours { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+.our { display: flex; flex-direction: column; padding: 8px 10px; border: 1px solid var(--line-2); border-radius: 8px; text-decoration: none; color: var(--text); }
+.our:hover { border-color: var(--accent); }
+.our span { font-size: 12px; }

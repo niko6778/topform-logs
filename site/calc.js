@@ -78,6 +78,10 @@ function summarize(pf, fight) {
     id: a.guid, name: a.name, icon: a.abilityIcon || a.icon,
     uptime: Math.min(1, (a.totalUptime || 0) / tt), uses: a.totalUses || 0,
   }));
+  // Debuffs du lægger på fjender (curses, Sunder Armor, DoTs). Oppetid i forhold til kampen, på tværs af fjender.
+  const dt = (pf.debuffs && pf.debuffs.totalTime) || dur * 1000;
+  const debuffs = ((pf.debuffs && pf.debuffs.auras) || []).map(a => ({ id: a.guid, name: a.name, icon: a.abilityIcon || a.icon, uptime: Math.min(1, (a.totalUptime || 0) / dt), uses: a.totalUses || 0 }))
+    .filter(a => a.uptime > 0.005 || a.uses > 0);
   const takenAbil = tableAbilities(pf.taken);
   const taken = takenAbil.reduce((a, b) => a + b.total, 0);
   const meleeTaken = takenAbil.filter(a => a.id === 1 || /melee/i.test(a.name));
@@ -87,7 +91,7 @@ function summarize(pf, fight) {
     activePct: activeMs ? Math.min(1, activeMs / (dur * 1000)) : null,
     critPct: landed ? crits / landed : 0,
     missPct: (hits + misses) ? misses / (hits + misses) : 0,
-    abil, casts, auras,
+    abil, casts, auras, ...(pf.debuffs ? { debuffs } : {}),
     taken, takenPerSec: taken / dur,
     crushPct: meleeLanded ? meleeTaken.reduce((a, b) => a + b.crushing, 0) / meleeLanded : 0,
     deaths: pf.deaths || 0,

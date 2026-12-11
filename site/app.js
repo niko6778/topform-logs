@@ -125,6 +125,7 @@ function viewHome() {
       <p class="muted">See your parses on every boss, and what the best players of your spec do differently.</p>
       <form class="big-search"><input type="text" class="search" placeholder="Character name" aria-label="Character name" autocomplete="off"><div class="hits" hidden></div></form>
       ${mine ? `<p>Last time: <a href="${link({ p: mine.name })}">${esc(mine.name)}</a></p>` : ''}
+      <p><a class="btn" href="#g=1">📖 Class guides – what the best do on each boss</a></p>
     </div>
     ${IDX.reports.length ? teamSections(t => `<div class="card"><div class="row"><h3>${esc(t.name)}</h3><span class="muted small">${t.pug ? 'raids with other guilds · ' : /^\d/.test(t.name) ? '' : t.cap + '-man · '}${t.reps.length} raid${t.reps.length > 1 ? 's' : ''} · ${t.roster.size} ${t.pug ? 'Topform raiders' : 'raiders'}${t.parent ? ` · mostly from ${esc(t.parent)}` : ''}${t.leaders.length ? ` · raid leaders: ${t.leaders.map(n => PLAYERS.has(n) ? `<a href="${link({ p: n })}">${esc(n)}</a>` : esc(n)).join(', ')}` : ''}</span></div>
         ${t.reps.slice(0, 8).map(raidLine).join('')}
@@ -278,7 +279,8 @@ async function route() {
   const rep = IDX.reports.find(r => r.code === h.get('r')), p = PLAYERS.get(h.get('p')), f = rep && rep.kills.find(x => x.id === +h.get('f'));
   let html, after = null;
   try {
-    if (p && f) { if (!v.querySelector('.seg')) v.innerHTML = '<p class="empty">Loading…</p>'; html = await viewBoss(p, rep, f, h.get('c')); }
+    if (h.get('g')) html = await viewGuide(h);
+    else if (p && f) { if (!v.querySelector('.seg')) v.innerHTML = '<p class="empty">Loading…</p>'; html = await viewBoss(p, rep, f, h.get('c')); }
     else if (p) { html = viewRaider(p); after = () => fillTips(p, my); }
     else if (rep) { html = viewRaid(rep); after = () => fillRaidCompare(rep, +h.get('b'), my); }
     else html = (h.get('p') ? `<p class="empty">No raider called “${esc(h.get('p'))}” in Topform's logs.</p>` : '') + viewHome();
