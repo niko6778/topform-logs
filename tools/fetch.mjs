@@ -120,7 +120,19 @@ async function playerTables(list, withEvents) {
 
 // ---------- 1. Find logs ----------
 // Topforms spillere: alle fra guildens egne raids (ikke de fremmede i pugs)
-const knownNames = () => new Set(index.reports.filter(r => !r.pug).flatMap(r => Object.keys(r.chars || {})));
+const knownNames = () => new Set([...ROSTER, ...index.reports.filter(r => !r.pug).flatMap(r => Object.keys(r.chars || {}))]);
+// Spillerne fra Players-fanen på roster-siden (kun navne, offentlig liste i rosterets Firebase)
+const ROSTER_URL = 'https://pejsen-63f0d-default-rtdb.europe-west1.firebasedatabase.app/public/players.json';
+let ROSTER = new Set();
+async function loadRoster() {
+  try {
+    const res = await fetch(ROSTER_URL, { signal: AbortSignal.timeout(15e3) });
+    if (!res.ok) throw new Error('HTTP ' + res.status + (res.status === 401 ? ' (the Firebase rules do not allow reading /public yet)' : ''));
+    const j = await res.json();
+    ROSTER = new Set(((j && j.names) || []).map(n => String(n).trim()).filter(Boolean));
+    console.log(`Players tab: ${ROSTER.size} players`);
+  } catch (e) { console.log('Could not read the Players tab list:', e.message); }
+}
 async function findLogs() {
   const found = new Map(index.reports.map(r => [r.code, r.host]));
   const add = (text, host) => {
@@ -149,7 +161,12 @@ const nameKey = s => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ\s'
 // Hver raiders egne seneste logs (også pugs og raids uden for guilden), nogle få spillere pr. kørsel på skift.
 const SCAN_N = 12, SCAN_MS = 4 * 3600e3;
 const slug = s => String(s || '').toLowerCase().replace(/['’]/g, '').trim().replace(/\s+/g, '-');
-const serverOf = name => { for (const r of index.reports) { const c = r.chars && r.chars[name]; if (c && c.srv) return c.srv; } return null; };
+const serverOf = name => {
+  for (const r of index.reports) { const c = r.chars && r.chars[name]; if (c && c.srv) return c.srv; }
+  // Ukendt server (fx en spiller fra Players-fanen, der ikke har været i en log endnu): den server de fleste andre er på
+  const count = {}; for (const r of index.reports) for (const c of Object.values(r.chars || {})) if (c.srv) count[c.srv] = (count[c.srv] || 0) + 1;
+  return Object.keys(count).sort((a, b) => count[b] - count[a])[0] || null;
+};
 async function discover(found) {
   const since = Date.now() - DISCOVER_DAYS * 864e5;
   index.scan = index.scan || {};
@@ -424,6 +441,7 @@ if (!WCL_ID || !WCL_SECRET) {
   save();
 } else {
   try {
+    await loadRoster();
     const logs = await findLogs();
     await attempt('looking for more logs', () => discover(logs));
     console.log(`Logs: ${logs.size}`);
