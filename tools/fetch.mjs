@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-const { summarize, matchRoster, looseName, talentSplit } = createRequire(import.meta.url)('../site/calc.js');
+const { summarize, matchRoster, looseName, talentSplit, fixSpec } = createRequire(import.meta.url)('../site/calc.js');
 
 const OUT = process.argv[2] || 'data';
 const { WCL_ID, WCL_SECRET, LOGS_URL } = process.env;
@@ -366,7 +366,7 @@ async function updateFight(rep, fight) {
   try {
     for (const group of chunk(list, 4)) {
       const got = await attempt(`players on ${fight.name}`, () => playerTables(group.map(d => ({
-        code: rep.code, fight, id: d.id, name: d.name, role: d.role, tank: d.role === 'tanks', all: d.role === 'healers' ? sh.hall : sh.dall,
+        code: rep.code, fight, id: d.id, name: d.name, role: d.role, tank: d.role === 'tanks' || (d.type === 'Druid' && specOf(d) === 'Feral'), // en Feral kan være bear-tank all: d.role === 'healers' ? sh.hall : sh.dall,
       })), true));
       if (!got) continue;
       group.forEach((d, i) => {
@@ -375,9 +375,10 @@ async function updateFight(rep, fight) {
         s.stats = statsOf(d);
         if (!s.tal) s.tal = talentSplit(d.combatantInfo && d.combatantInfo.talents);
         s.pots = d.potionUse || 0; s.hs = d.healthstoneUse || 0;
-        cur.players[d.name] = { id: d.id, cls: d.type, spec: specOf(d), role: d.role, icon: d.icon, s };
+        const sp = fixSpec({ cls: d.type, spec: specOf(d), role: d.role, s }); // bear-tank der står som Feral
+        cur.players[d.name] = { id: d.id, cls: d.type, spec: sp.spec, role: sp.role, icon: d.icon, s };
         const ch = rep.chars[d.name] = rep.chars[d.name] || { cls: d.type, k: {} };
-        ch.k[fight.id] = ch.k[fight.id] || { p: null, a: Math.round(s.perSec), role: d.role, spec: specOf(d) };
+        ch.k[fight.id] = ch.k[fight.id] || { p: null, a: Math.round(s.perSec), role: sp.role, spec: sp.spec };
       });
     }
     const all = relevant.length;
@@ -518,8 +519,9 @@ if (!WCL_ID || !WCL_SECRET) {
       if (res && recent.includes(rep)) fights.push([rep, fight, res]);
     }
     const world = new Map(), peers = new Map();
-    for (const [rep, fight, res] of fights) for (const [name, p] of Object.entries(res.players)) {
+    for (const [rep, fight, res] of fights) for (let [name, p] of Object.entries(res.players)) {
       if (!p.spec) continue;
+      { const sp = fixSpec(p); p = { ...p, spec: sp.spec, role: sp.role }; } // ældre filer: bear-tanks som "Feral"
       const key = topKey(fight, p);
       if (!world.has(key)) world.set(key, [fight, p]);
       const k = rep.chars[name] && rep.chars[name].k[fight.id];

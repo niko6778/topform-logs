@@ -188,7 +188,8 @@ async function fillTips(p, my) {
   box.innerHTML = '<div class="card"><h3>How to get better</h3><p class="muted small">Reading your latest fights…</p></div>';
   const res = await Promise.all(recent.map(async k => {
     const data = await getJson(`fights/${k.rep.code}-${k.f.id}.json`).catch(() => null);
-    const d = data && data.players[p.name]; if (!d) return null;
+    const raw = data && data.players[p.name]; if (!raw) return null;
+    const d = { ...raw, ...fixSpec(raw) }; // bear-tank der står som Feral
     const [pe, w] = await Promise.all([getJson(`peers/${topKey(k.f, d)}-b${band(k)}.json`).catch(() => null), getJson(`tops/${topKey(k.f, d)}.json`).catch(() => null)]);
     const pick = [pe, w].find(f => f && f.v === 2 && f.tops && f.tops.length);
     const me = unpack(d.s);
@@ -249,7 +250,8 @@ const band = k => Math.min(9, Math.floor(((k && k.p) || 0) / 10)); // samme som 
 
 async function viewBoss(p, rep, f, group) {
   const data = await getJson(`fights/${rep.code}-${f.id}.json`);
-  const d = data && data.players[p.name];
+  const raw = data && data.players[p.name];
+  const d = raw && { ...raw, ...fixSpec(raw) }; // bear-tank der står som Feral sammenlignes med Guardian-tanks
   if (!d) return `<a class="btn small ghost" href="${link({ p: p.name })}">← ${esc(p.name)}</a><div class="card"><p class="empty">This fight is not analysed yet. It is usually ready within an hour or two.</p></div>`;
   const mine = p.kills.filter(k => k.rep === rep).reverse();
   const k = mine.find(x => x.f === f);

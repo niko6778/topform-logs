@@ -292,6 +292,17 @@ function castTimes(ev) {
   return m;
 }
 const mmss = ms => { const s = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+// Warcraft Logs kalder en druid "Feral", også når de tanker i bear form. Ud fra casts: flest bear-angreb = Guardian-tank.
+const BEAR_RE = /^(maul|swipe|lacerate|growl|demoralizing roar|primal bite|frenzied regeneration|challenging roar|bash|enrage)$/i;
+const CAT_RE = /^(shred|rake|rip|ferocious bite|claw|tiger's fury|ravage|pounce|mangle \(cat\)|shifting power)$/i;
+function fixSpec(p) {
+  const s = p.s || p;
+  if (p.cls !== 'Druid' || p.role === 'healers' || p.spec === 'Guardian') return { spec: p.spec, role: p.role };
+  const n = re => (s.casts || []).filter(c => re.test(c.name)).reduce((a, c) => a + c.count, 0);
+  const bearForm = (s.auras || []).some(a => /bear form/i.test(a.name) && a.uptime >= 0.5);
+  return bearForm || n(BEAR_RE) > n(CAT_RE) * 1.5 ? { spec: 'Guardian', role: 'tanks', fixed: true } : { spec: p.spec, role: p.role };
+}
+
 // Debuffs på bossen, som kun én i raidet behøver holde oppe (curses, armor, marks …)
 const BOSS_DEBUFF_RE = /curse of|sunder armor|expose armor|faerie fire|hunter's mark|demoralizing|thunder clap|judgement of|winter's chill|shadow weaving|improved scorch|insect swarm|scorpid sting|shadow vulnerability|mangle|gift of arthas|stormstrike/i;
 // Holdt en anden i raidet den oppe? raid = de andre spilleres opsummeringer fra samme kamp
@@ -497,4 +508,4 @@ function matchRoster(entries, chars) {
 }
 
 // GitHub-jobbet (tools/fetch.mjs) bruger de samme udregninger
-if (typeof module !== 'undefined') module.exports = { summarize, gearInfo, tableAbilities, matchRoster, looseName, talentSplit };
+if (typeof module !== 'undefined') module.exports = { summarize, gearInfo, tableAbilities, matchRoster, looseName, talentSplit, fixSpec };
