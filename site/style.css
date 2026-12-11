@@ -412,3 +412,91 @@ table.duties th, table.duties td { text-align: left; }
 .note-text { margin: 6px 0 2px; white-space: pre-wrap; }
 .note-comments { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); display: grid; gap: 8px; }
 .note-c div { white-space: pre-wrap; }
+
+/* ============================================================
+   Topform-tema: mørkeblå bølger som i logoet, grøn accent og grønne prikker
+   ============================================================ */
+:root,
+:root[data-theme="dark"] {
+  --bg: #060b15;
+  --topbar: rgba(7, 13, 25, .82);
+  --card: rgba(13, 22, 38, .86);
+  --card-2: rgba(17, 28, 47, .9);
+  --slot: #13213a;
+  --text: #e8eef7;
+  --muted: #8796ad;
+  --line: #1a2840;
+  --line-2: #24375a;
+  --accent: #6fd84a;
+  --accent-text: #06140a;
+  --info: #6fd84a;
+  --info-bg: rgba(111, 216, 74, .12);
+  --tf-green: #4cbb2f;
+  --tf-lime: #8ee85c;
+  --tf-yellow: #ffd21f;
+  --wave-1: #0b1730;
+  --wave-2: #0e1d3c;
+  --wave-3: #12264d;
+  --dot: rgba(111, 216, 74, .55);
+}
+:root[data-theme="light"] {
+  --bg: #eef3f9;
+  --topbar: rgba(255, 255, 255, .85);
+  --card: rgba(255, 255, 255, .92);
+  --accent: #2f9e1f;
+  --accent-text: #ffffff;
+  --info: #2f9e1f;
+  --info-bg: rgba(47, 158, 31, .1);
+  --tf-green: #3aa522;
+  --tf-lime: #59c43a;
+  --tf-yellow: #e0a800;
+  --wave-1: #dfe8f4;
+  --wave-2: #d3dff0;
+  --wave-3: #c6d6ec;
+  --dot: rgba(47, 158, 31, .35);
+}
+
+/* Baggrund: bølger nederst og øverst, grønne prikker i hjørnet – ligger fast, mens siden scroller */
+body { position: relative; min-height: 100vh; isolation: isolate; }
+body::before {
+  content: ''; position: fixed; inset: 0; z-index: -2; pointer-events: none;
+  background:
+    radial-gradient(1200px 600px at 85% -10%, var(--wave-3), transparent 60%),
+    radial-gradient(900px 500px at -10% 110%, var(--wave-2), transparent 60%),
+    var(--bg);
+}
+body::after {
+  content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background:
+    radial-gradient(circle, var(--dot) 1.6px, transparent 2.2px) 0 0 / 18px 18px;
+  -webkit-mask-image: radial-gradient(520px 420px at 0% 100%, #000 0%, rgba(0,0,0,.55) 35%, transparent 70%), radial-gradient(420px 320px at 100% 0%, rgba(0,0,0,.6) 0%, transparent 65%);
+          mask-image: radial-gradient(520px 420px at 0% 100%, #000 0%, rgba(0,0,0,.55) 35%, transparent 70%), radial-gradient(420px 320px at 100% 0%, rgba(0,0,0,.6) 0%, transparent 65%);
+}
+.waves { position: fixed; left: 0; right: 0; bottom: 0; height: 46vh; z-index: -1; pointer-events: none; }
+.waves path:nth-child(1) { fill: var(--wave-1); }
+.waves path:nth-child(2) { fill: var(--wave-2); }
+.waves path:nth-child(3) { fill: var(--wave-3); opacity: .75; }
+.waves path:nth-child(4) { fill: none; stroke: var(--tf-green); stroke-width: 2; opacity: .55; }
+
+/* Topbar: glas over bølgerne, med en grøn kant forneden */
+.topbar { background: var(--topbar); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); box-shadow: 0 1px 0 rgba(111, 216, 74, .18); }
+.brand { letter-spacing: .2px; }
+.brand img.logo { box-shadow: 0 0 0 1px rgba(111, 216, 74, .35), 0 4px 14px rgba(0, 0, 0, .4); }
+nav.tabs a.on { background: var(--info-bg); box-shadow: inset 0 -2px 0 var(--accent); color: var(--text); }
+
+/* Kort: let gennemsigtige, så bølgerne anes bagved */
+.card { -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+.card h3 { position: relative; padding-left: 12px; }
+.card h3::before { content: ''; position: absolute; left: 0; top: .2em; bottom: .2em; width: 4px; border-radius: 2px; background: linear-gradient(var(--tf-lime), var(--tf-green)); }
+
+.btn:not(.ghost):hover { border-color: var(--accent); }
+.chip.on { background: var(--info-bg); border-color: var(--accent); }
+.bar i { background: linear-gradient(90deg, var(--tf-green), var(--tf-lime)); }
+
+/* Forside */
+.hero h1 { font-size: 34px; letter-spacing: .3px; }
+.hero h1 .tf { color: var(--tf-yellow); text-shadow: 0 2px 0 rgba(0, 0, 0, .35); }
+.hero-logo { box-shadow: 0 0 0 2px rgba(111, 216, 74, .4), 0 10px 40px rgba(76, 187, 47, .25); }
+.feature { position: relative; overflow: hidden; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); transition: border-color .15s, transform .15s; }
+.feature::after { content: ''; position: absolute; right: -30px; bottom: -30px; width: 110px; height: 110px; background: radial-gradient(circle, var(--dot) 1.4px, transparent 2px) 0 0 / 11px 11px; -webkit-mask-image: radial-gradient(circle at 100% 100%, #000, transparent 70%); mask-image: radial-gradient(circle at 100% 100%, #000, transparent 70%); pointer-events: none; }
+.feature:hover { border-color: var(--accent); transform: translateY(-1px); }
