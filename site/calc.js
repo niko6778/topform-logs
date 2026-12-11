@@ -52,6 +52,9 @@ function tableAbilities(table) {
   return list.filter(a => a.total > 0 || a.uses > 0 || a.misses > 0);
 }
 
+// Hvor mange procent mere/mindre a er end b (fx "37%")
+const relPct = (a, b) => (b ? Math.round(Math.abs(1 - a / b) * 100) : 100) + '%';
+
 // Talentpoint pr. træ (fx 21/30/0). WCL giver dem som [{id|guid: point}, …] for de tre træer.
 function talentSplit(t) {
   if (!Array.isArray(t) || !t.length) return null;
@@ -193,10 +196,31 @@ function castGaps(events, fight, minGap = 2500) {
 // Rigtig stilstand: tid hvor man hverken caster (fra cast-start), channeler eller er i global cooldown.
 // ev/bc: [[tid, spell-id]] for casts og cast-starter (bc kan mangle i ældre data). nameFn: id → navn.
 const CHANNEL_MS = { 'Mind Flay': 3000, 'Arcane Missiles': 5000, 'Drain Life': 5000, 'Drain Mana': 5000, 'Drain Soul': 15000, 'Health Funnel': 10000,
-  'Blizzard': 8000, 'Hurricane': 10000, 'Tranquility': 10000, 'Volley': 6000, 'Rain of Fire': 8000, 'Evocation': 8000, 'First Aid': 8000, 'Penance': 2000 };
+  'Blizzard': 8000, 'Hurricane': 10000, 'Tranquility': 10000, 'Volley': 6000, 'Rain of Fire': 8000, 'Evocation': 8000, 'First Aid': 8000, 'Penance': 2000,
+  'Hellfire': 15000, 'Starshards': 6000, 'Wrack': 5000 }; // Wrack: channel i WoW Forever (set ~5 s i loggene)
+// Lært fra loggene: hvor længe folk typisk er optaget efter en spell (channels som Wrack og Hellfire, som ikke står på listen)
+const CHANNEL_LEARNED = new Map();
+function learnChannels(players) {
+  const delays = new Map();
+  for (const s of players) {
+    if (!s || !s.ev || s.ev.length < 10) continue;
+    const names = new Map((s.casts || []).map(c => [c.id, c.name]));
+    for (let i = 0; i + 1 < s.ev.length; i++) {
+      const n = names.get(s.ev[i][1]); if (!n) continue;
+      (delays.get(n) || delays.set(n, []).get(n)).push(s.ev[i + 1][0] - s.ev[i][0]);
+    }
+  }
+  for (const [n, xs] of delays) {
+    if (xs.length < 6) continue;
+    xs.sort((a, b) => a - b);
+    const med = xs[Math.floor(xs.length / 2)];
+    const steady = xs.filter(x => Math.abs(x - med) <= med * 0.3).length / xs.length; // channels tager altid lige lang tid
+    if (med >= 2200 && steady >= 0.6) CHANNEL_LEARNED.set(n, Math.min(15000, med));
+  }
+}
 function idleGaps(ev, bc, nameFn, endMs, minGap = 2000) {
   const spans = [];
-  for (const [t, id] of ev || []) spans.push([t, t + Math.max(1500, CHANNEL_MS[nameFn(id)] || 0)]);
+  for (const [t, id] of ev || []) { const n = nameFn(id); spans.push([t, t + Math.max(1500, CHANNEL_MS[n] || CHANNEL_LEARNED.get(n) || 0)]); }
   const casts = (ev || []).slice().sort((a, b) => a[0] - b[0]);
   for (const [bt, id] of bc || []) { const c = casts.find(([t, cid]) => cid === id && t >= bt && t - bt < 6000); if (c) spans.push([bt, c[0]]); }
   spans.sort((a, b) => a[0] - b[0]);
@@ -281,7 +305,7 @@ function coach(me, tops, opt = {}) {
     // 1. Evner de andre bruger, som du aldrig trykker på
     if (!r.mine && r.usedBy >= half && (r.topShare >= 0.03 || r.topCpm >= 0.5)) {
       out.push({ kind: 'missing', icon: r.icon, title: `Start using ${r.name}`,
-        text: `${r.usedBy} of ${r.of} use it: ${r.topCpm.toFixed(1)} casts a minute${dmg ? `, ${(r.topShare * 100).toFixed(0)}% of their ${unit === 'HPS' ? 'healing' : 'damage'}` : ''}. You never cast it.`,
+        text: `${r.usedBy} of ${r.of} use it${dmg ? ` – it is ${(r.topShare * 100).toFixed(0)}% of their ${unit === 'HPS' ? 'healing' : 'damage'}` : ` – about ${Math.max(1, Math.round(r.topCpm * minutes))} times in a fight this long`}. You never cast it.`,
         value: r.valCasts > 0 ? r.valCasts : null });
       continue;
     }
@@ -293,14 +317,14 @@ function coach(me, tops, opt = {}) {
     if (!auto && diff >Math.max(0.3, r.topCpm * 0.15) && r.usedBy >= half && r.topCpm >= 0.5) {
       const more = Math.round(diff * minutes);
       out.push({ kind: 'more', icon: r.icon, title: `Cast ${r.name} more`,
-        text: `You: ${r.myCpm.toFixed(1)} a minute (${r.mine.uses} casts). They: ${r.topCpm.toFixed(1)} a minute – about ${more} more casts in this fight.`
+        text: `You cast it ${relPct(r.myCpm, r.topCpm)} less often than them: ${r.mine.uses} times, they about ${Math.round(r.topCpm * minutes)} in a fight this long (${more} more).`
           + (r.topShare > r.myShare + 0.03 ? ` It is ${(r.topShare * 100).toFixed(0)}% of their ${unit === 'HPS' ? 'healing' : 'damage'}, ${(r.myShare * 100).toFixed(0)}% of yours.` : ''),
         value: r.valCasts > 0 ? r.valCasts : null });
     }
     // 3. Meget mere af en evne end de andre (tager tid fra bedre evner)
     else if (!auto && -diff > Math.max(0.8, r.topCpm * 0.6) && r.myShare < (best ? best.myShare : 1) && r.myShare < 0.15) {
       out.push({ kind: 'less', icon: r.icon, title: `Less ${r.name}`,
-        text: `You cast it ${r.myCpm.toFixed(1)} a minute, they only ${r.topCpm.toFixed(1)}` + (r.usedBy < half ? ` (only ${r.usedBy} of ${r.of} use it at all)` : '') +
+        text: `You cast it ${r.topCpm > 0.05 ? relPct(r.myCpm, r.topCpm) + ' more often than them' : 'and they almost never do'} (${r.mine.uses} times, they about ${Math.round(r.topCpm * minutes)})` + (r.usedBy < half ? ` (only ${r.usedBy} of ${r.of} use it at all)` : '') +
           `. It does ${(r.myShare * 100).toFixed(0)}% of your ${unit === 'HPS' ? 'healing' : 'damage'}` + (best && best.key !== r.key ? ` – spend those global cooldowns on ${best.name} instead.` : '.'),
         value: null });
     }
@@ -335,6 +359,7 @@ function coach(me, tops, opt = {}) {
     const firsts = topCasts.map(m => (m.get(id) || [])[0]).filter(x => x != null);
     const topFirst = firsts.length ? firsts.sort((a, b) => a - b)[Math.floor(firsts.length / 2)] : null;
     const name = nameOf(id), icon = iconOf(id);
+    if (!mineN && out.some(o => o.kind === 'missing' && o.title === `Start using ${name}`)) continue; // allerede nævnt
     if (mineN < Math.round(topN) - 0.01 || (myFirst != null && topFirst != null && myFirst - topFirst > 20000)) {
       cds.push({ kind: 'cooldown', icon, title: mineN ? `Use ${name} sooner and more often` : `Use ${name}`,
         text: `They use it ${topN.toFixed(1)}× per fight, first at ${topFirst != null ? mmss(topFirst) : '?'}. You: ${mineN}×` + (myFirst != null ? `, first at ${mmss(myFirst)}.` : '.') +

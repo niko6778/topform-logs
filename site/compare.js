@@ -19,12 +19,13 @@ function toast(msg) {
 }
 
 // Lille "+3.2%" / "−120" ved siden af et tal. higherIsBetter styrer farven.
-function delta(mine, top, { higherIsBetter = true, asPct = false, digits = 1, f = null } = {}) {
+function delta(mine, top, { higherIsBetter = true, asPct = false, digits = 1, f = null, rel = false } = {}) {
   if (mine == null || top == null || isNaN(mine) || isNaN(top)) return '';
   const d = mine - top;
   const tiny = asPct ? Math.abs(d) < 0.0005 : f ? Math.abs(d) < Math.max(0.05, Math.abs(top) * 0.01) : Math.abs(d) < Math.max(0.5, Math.abs(top) * 0.005);
   if (tiny) return `<span class="d same">±0</span>`;
   const good = higherIsBetter ? d > 0 : d < 0;
+  if (rel && top) return `<span class="d ${good ? 'good' : 'bad'}">${d > 0 ? '+' : '−'}${Math.round(Math.abs(d / top) * 100)}%</span>`; // forskel i procent af deres tal
   const txt = asPct ? (d > 0 ? '+' : '−') + Math.abs(d * 100).toFixed(digits) + '%' : (d > 0 ? '+' : '−') + (f || fmt)(Math.abs(d));
   return `<span class="d ${good ? 'good' : 'bad'}">${txt}</span>`;
 }
@@ -51,6 +52,7 @@ function viewPlayer(rep, A) {
   const other = group === 'peers' ? 'world' : 'peers';
   const k = A.parse || {};
   const unit = role === 'healers' ? 'HPS' : 'DPS';
+  learnChannels([me, ...groups.world, ...groups.peers, ...(A.raid || [])]); // channel-længder til pauser
   const label = { peers: 'Your level', world: 'World top' };
   const avg = (list, f) => (list.length ? meanOrNull(list.map(f).filter(x => x != null && !isNaN(x))) : null);
 
@@ -92,7 +94,7 @@ function viewPlayer(rep, A) {
     ['Item level', me.gear.ilvl, s => s.gear && s.gear.ilvl, { f: fmt1 }],
     ['Fight length', me.dur, s => s.dur, { f: v => secs(v * 1000), higherIsBetter: false }],
     me.activePct != null ? ['Active time', me.activePct, s => s.activePct, { asPct: true }] : null,
-    ['Casts per minute', cpmOf(me), cpmOf, { f: fmt1 }],
+    ['Casts per minute', cpmOf(me), cpmOf, { f: fmt1, rel: true }],
     ['Crit %', me.critPct, s => s.critPct, { asPct: true }],
     meleeMiss(me) != null ? ['Melee miss / dodge / parry', meleeMiss(me), meleeMiss, { asPct: true, higherIsBetter: false }] : null,
     spellMiss(me) != null ? ['Spells & abilities that missed', spellMiss(me), spellMiss, { asPct: true, higherIsBetter: false }] : null,
@@ -140,14 +142,14 @@ function viewPlayer(rep, A) {
       <td class="spell">${abilityIcon(r)}<div><b>${esc(r.name)}</b><span class="small muted">${!r.mine ? '<span class="pill warn">you don\'t use it</span> ' : ''}used by ${r.usedBy} of ${r.of}</span></div></td>
       ${two(r.mine ? r.myPerSec : null, r.topPerSec, fmt, r.mine ? delta(r.myPerSec, r.topPerSec) : '')}
       ${two(r.mine ? r.myShare : null, r.topShare, v => pct(v, 0))}
-      ${two(r.mine ? r.myCpm : null, r.topCpm, fmt1, r.mine ? delta(r.myCpm, r.topCpm, { f: fmt1 }) : '')}
+      ${two(r.mine ? r.myCpm * me.dur / 60 : null, r.topCpm * me.dur / 60, fmt, r.mine ? delta(r.myCpm, r.topCpm, { rel: true }) : '')}
       ${two(r.myCrit, r.topCrit, v => pct(v, 0), delta(r.myCrit, r.topCrit, { asPct: true, digits: 0 }))}
       ${showMiss ? two(r.myMiss, r.topMiss, v => pct(v, 0), delta(r.myMiss, r.topMiss, { asPct: true, digits: 0, higherIsBetter: false })) : ''}
       ${two(r.myAvgHit, r.topAvgHit, fmt)}
       ${two(r.myAvgCrit, r.topAvgCrit, fmt)}
       <td class="num">${gain(r) > 0.5 ? `<span class="gain" title="${esc(gainTitle(r))}">+${fmt(gain(r))}</span>` : '<span class="muted">–</span>'}</td>
     </tr>`;
-  const head = `<thead><tr><th>Spell</th><th class="num">${unit}</th><th class="num">Share</th><th class="num">Casts / min</th><th class="num">Crit</th>${showMiss ? '<th class="num">Missed</th>' : ''}<th class="num">Avg hit</th><th class="num">Avg crit</th><th class="num" title="${unit} you would gain by matching them on crit, misses and casts">You could gain</th></tr></thead>`;
+  const head = `<thead><tr><th>Spell</th><th class="num">${unit}</th><th class="num">Share</th><th class="num" title="Their casts are scaled to your fight length">Casts</th><th class="num">Crit</th>${showMiss ? '<th class="num">Missed</th>' : ''}<th class="num">Avg hit</th><th class="num">Avg crit</th><th class="num" title="${unit} you would gain by matching them on crit, misses and casts">You could gain</th></tr></thead>`;
   const abilTable = `<div class="card"><h3>Every spell</h3>${how('exact', `Your and their numbers are exact. “You could gain” is an estimate: it assumes your spell would do as much as theirs if you matched them.`)}
       <p class="small muted" style="margin:2px 0 10px">Your number on top, theirs (average of ${tops.length}) below. Ranks of the same spell are counted together. “You could gain” = ${unit} if you matched them – hover it for where it comes from.</p>
       <div class="table-wrap"><table class="cmp spells">${head}<tbody>${main.map(row).join('')}</tbody></table></div>
@@ -178,7 +180,7 @@ function viewPlayer(rep, A) {
         <td><a href="https://www.warcraftlogs.com/reports/${esc(t.code)}#fight=${t.fight.id}&source=${t.actor.id}" target="_blank" rel="noopener">log ↗</a></td></tr>`).join('')}</tbody></table>
       ${groups[other].length ? `<p class="small" style="margin:10px 0 0"><a href="#" data-group="${other}">Compare with ${label[other].toLowerCase()} instead →</a></p>` : ''}</div>`;
 
-  return header + diffCard + coachCard + curveCard(me, tops, unit, label[group].toLowerCase()) + gearCard(me, tops, label[group].toLowerCase()) + trinketTalentCard({ ...me, cls }, tops, unit, label[group].toLowerCase()) + abilTable + aurasCard + castsCard + timelineCard(me, tops, fight) + whoCard;
+  return header + diffCard + coachCard + curveCard(me, tops, unit, label[group].toLowerCase(), A.raid || []) + gearCard(me, tops, label[group].toLowerCase()) + trinketTalentCard({ ...me, cls }, tops, unit, label[group].toLowerCase()) + abilTable + aurasCard + castsCard + timelineCard(me, tops, fight) + whoCard;
 }
 
 // Når der ingen at sammenligne med er: vis bare spillerens egne tal
@@ -475,7 +477,7 @@ function fightCurve(s) {
   }
   return { rate: amount.map(a => a / bucketSec), casts, bucketSec, perCast };
 }
-function curveCard(me, tops, unit, who) {
+function curveCard(me, tops, unit, who, raid = []) {
   const mine = fightCurve(me);
   const theirs = tops.map(fightCurve).filter(Boolean);
   if (!mine || !theirs.length) return '';
@@ -512,9 +514,39 @@ function curveCard(me, tops, unit, who) {
   else if (late - early > 0.12) lines.push(`You start slow – <b>${pctTxt(early)}</b> of their ${unit} in the first third – and catch up to <b>${pctTxt(late)}</b> at the end. Look at your opener and pre-pots.`);
   else lines.push(`You stay at about <b>${pctTxt(mean(ratio))}</b> of their ${unit} the whole fight – no clear drop.`);
   lines.push(`Your weakest part is <b>${at(worst)}–${at(worst + 3)}</b>, at ${pctTxt(mean(ratio.slice(worst, worst + 3)))} of their ${unit}.`);
-  if (themCastsW - myCastsW > 3) lines.push(`There you cast ${myCastsW.toFixed(0)} spells a minute, they cast ${themCastsW.toFixed(0)}` + (myCastsStart && myCastsStart - myCastsW > 3 ? `, and you yourself cast ${myCastsStart.toFixed(0)} a minute early in the fight. You slow down – out of mana, moving, or waiting?` : '.'));
-  for (const r of reasons) lines.push(`<b>${esc(r.ab.name)}</b>: ${r.my.toFixed(1)} casts a minute there, they ${r.them.toFixed(1)}` + (r.myStart != null && r.myStart - r.my > 0.5 ? ` (you did ${r.myStart.toFixed(1)} a minute at the start)` : '') + ` – about <span class="gain">+${fmt(r.value)} ${unit}</span> in that part.`);
 
+  // Mechanic eller rotation? Hvor travlt havde resten af jeres raid det i samme sekunder?
+  const durMs = me.dur * 1000, bMs = durMs / BUCKETS;
+  const busyOf = s => {
+    if (!s || !s.ev || s.ev.length < 10) return null;
+    const names = new Map((s.casts || []).map(c => [c.id, c.name]));
+    const idle = new Array(BUCKETS).fill(0);
+    for (const g of idleGaps(s.ev, null, id => names.get(id), durMs, 2000))
+      for (let i = 0; i < BUCKETS; i++) idle[i] += Math.max(0, Math.min(g.to, (i + 1) * bMs) - Math.max(g.from, i * bMs));
+    return idle.map(v => 1 - v / bMs);
+  };
+  const raidBusyAll = raid.map(busyOf).filter(Boolean);
+  // Hver spiller mod sig selv: 100% = så travlt som de plejer i den kamp
+  const raidRel = raidBusyAll.length >= 4 ? Array.from({ length: BUCKETS }, (_, i) => mean(raidBusyAll.map(b => b[i] / (mean(b) || 1)))) : null;
+  const myBusy = busyOf(me);
+  let mechanic = '';
+  if (raidRel) {
+    const rW = mean(W.map(i => raidRel[i]));
+    const idleW = myBusy ? W.reduce((a, i) => a + (1 - myBusy[i]) * bMs, 0) / 1000 : 0;
+    const dips = raidRel.map((v, i) => (v < 0.85 && i > 0 ? i : -1)).filter(i => i >= 0); // ikke selve pullet
+    if (rW < 0.88) lines.push(`<b>Probably a mechanic:</b> the rest of your raid also cast <b>${relPct(rW, 1)} less</b> than normal in ${at(worst)}–${at(worst + 3)} – moving, adds, a phase or the boss out of reach. It isn't only you, but the top players lose less here: pre-place DoTs/HoTs before it and use instant spells while moving.`);
+    else lines.push(`<b>Probably your rotation:</b> the rest of your raid kept casting as normal in ${at(worst)}–${at(worst + 3)} (${pctTxt(rW)} of their usual), so nothing in the fight forced a stop for most people.` + (idleW >= 3 ? ` You stood without casting for about <b>${Math.round(idleW)} s</b> there – mana, moving on your own, or waiting?${unit === 'HPS' ? ' (Healers sometimes wait for damage – compare with the other healers in the raid.)' : ''}` : ' Look at what you cast there (below).'));
+    if (dips.length && dips.some(i => !W.includes(i))) mechanic = `Your raid casts less at ${dips.map(i => `${at(i)}–${at(i + 1)}`).join(', ')} – likely mechanics.`;
+  }
+  if (themCastsW - myCastsW > 3) lines.push(`There you cast <b>${relPct(myCastsW, themCastsW)} fewer spells</b> than them` + (myCastsStart && myCastsStart - myCastsW > 3 ? `, and ${relPct(myCastsW, myCastsStart)} fewer than you yourself did early in the fight.` : '.'));
+  if (mechanic) lines.push(mechanic);
+  for (const r of reasons) lines.push(`<b>${esc(r.ab.name)}</b>: ` + (r.my < 0.05 ? "you didn't cast it there at all" : `you cast it ${relPct(r.my, r.them)} less than them there`) + (r.myStart != null && r.myStart - r.my > 0.5 ? ` (and ${relPct(r.my, r.myStart)} less than you did at the start)` : '') + ` – about <span class="gain">+${fmt(r.value)} ${unit}</span> in that part.`);
+
+  // Striber under grafen: hvor meget af tiden der blev castet, dig og resten af raidet
+  const raidAbs = raidBusyAll.length >= 4 ? Array.from({ length: BUCKETS }, (_, i) => mean(raidBusyAll.map(b => b[i]))) : null;
+  const strip = (label, vals, cls) => `<div class="act-row"><span class="small muted">${label}</span>${vals.map((v, i) => `<i class="${cls(i, v)}" style="--a:${Math.max(0.12, v).toFixed(2)}" title="${at(i)}–${at(i + 1)}: busy ${pctTxt(v)} of the time"></i>`).join('')}</div>`;
+  const strips = raidAbs || myBusy ? `<div class="act">${raidAbs ? strip('Rest of raid', raidAbs, i => (i > 0 && raidRel[i] < 0.85 ? 'dip' : '')) : ''}${myBusy ? strip('You', myBusy, (i, v) => (v < 0.75 ? 'dip' : '')) : ''}
+    <p class="small muted" style="margin:4px 0 0">Brighter = more time casting (channels and global cooldowns count). Red in “Rest of raid” = most people stopped too, so likely a mechanic; red only in “You” = mostly on you.</p></div>` : '';
   // Graf
   const Wd = 640, H = 190, L = 44, R = 10, T = 12, B = 24;
   const maxV = Math.max(...mine.rate, ...avgRate) * 1.1 || 1;
@@ -528,7 +560,7 @@ function curveCard(me, tops, unit, who) {
     <path d="${path(avgRate)}" class="them"/><path d="${path(mine.rate)}" class="you"/>
     ${mine.rate.map((v, i) => `<circle cx="${x(i)}" cy="${y(v)}" r="3" class="you-dot"><title>${at(i)}–${at(i + 1)}: you ${fmt(v)}, them ${fmt(avgRate[i])} ${unit}</title></circle>`).join('')}
   </svg>`;
-  return `<div class="card"><h3>Through the fight</h3>${how('est', 'Estimated from when you cast: each cast counts with the spell\'s average value, so DoTs/HoTs count when cast, not when they tick, and short spikes are smoothed out. Use it for the shape, not exact numbers.')}
+  return `<div class="card"><h3>Through the fight</h3>${how('est', 'Estimated from when you cast: each cast counts with the spell\'s average value, so DoTs/HoTs count when cast, not when they tick, and short spikes are smoothed out. Use it for the shape, not exact numbers. “Mechanic or rotation” compares with how busy the rest of your raid was at the same time.')}
     <p class="small muted" style="margin:2px 0 8px">Rough ${unit} through the fight: <span class="you-key">you</span> and <span class="them-key">${esc(who)}</span> (their fights stretched to your length). Red = where you fall further behind than usual. Estimated from casts, so short spikes are smoothed out.</p>
-    ${svg}<ul class="notes">${lines.map(l => `<li>${l}</li>`).join('')}</ul></div>`;
+    ${svg}${strips}<ul class="notes">${lines.map(l => `<li>${l}</li>`).join('')}</ul></div>`;
 }

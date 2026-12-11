@@ -257,6 +257,7 @@ async function viewBoss(p, rep, f, group) {
   return viewPlayer({ code: rep.code, host: rep.host, kills: mine.map(x => x.f) }, {
     actor: { id: d.id, name: p.name }, det: { icon: d.icon }, spec: d.spec, cls: d.cls, role: d.role, me: unpack(d.s),
     groups: { peers: others(pe), world: others(w) }, group,
+    raid: Object.entries(data.players).filter(([n]) => n !== p.name).map(([, x]) => x.s),
     parse: k, fight: { ...f, startTime: 0, endTime: f.endTime - f.startTime } });
 }
 
