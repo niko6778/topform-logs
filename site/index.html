@@ -3,8 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Topform Logs</title>
-  <meta name="description" content="Find your character and see how you did on every boss.">
+  <title>Topform Raid Lab</title>
+  <link rel="icon" href="logo.svg" type="image/svg+xml">
+  <meta name="description" content="Topform Raid Lab: analyse your raid logs against the best players in the world, class guides for every boss, and an overview for raid leaders.">
   <link rel="stylesheet" href="style.css?v=dev">
   <script>const whTooltips = { colorLinks: true, iconizeLinks: true, renameLinks: true };</script>
   <script src="https://wow.zamimg.com/js/tooltips.js" async></script>
@@ -12,7 +13,8 @@
 <body>
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand" href="#"><span class="logo">⚔</span><span>Topform Logs</span></a>
+      <a class="brand" href="#"><img class="logo" src="logo.svg" alt="" width="30" height="30"><span>Topform Raid Lab</span></a>
+      <nav class="tabs" id="tabs"><a href="#" data-tab="home">Analyse</a><a href="#g=1" data-tab="g">Class guides</a><a href="#rl=1" data-tab="rl">🔒 Raid Leader</a></nav>
       <form class="top-search" id="top-search" hidden><input type="text" class="search" placeholder="Find a raider" aria-label="Find a raider" autocomplete="off"><div class="hits" hidden></div></form>
       <div class="top-right"><button class="icon-btn" id="theme" title="Switch light/dark theme" aria-label="Switch light/dark theme">☀</button></div>
     </div>

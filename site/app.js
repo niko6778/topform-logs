@@ -1,4 +1,4 @@
-// Topform Logs – søgning, spillerside, raid-side og router.
+// Topform Raid Lab – søgning, spillerside, raid-side og router.
 // Al data er færdige JSON-filer i data/, lavet af tools/fetch.mjs.
 
 let IDX = { reports: [], updated: 0 }, PLAYERS = new Map();
@@ -121,11 +121,15 @@ const LIVE = 6 * 3600e3;
 const raidLine = r => `<a class="line" href="${link({ r: r.code })}"><b>${esc(r.zone || r.title)}</b>${Date.now() - r.start < LIVE ? ' <span class="pill info">live</span>' : ''}<span class="muted small">${when(r.start)} · ${r.kills.length} ${r.kills.length === 1 ? 'boss' : 'bosses'}${r.wipes ? `, ${r.wipes} wipes` : ''}</span><span class="spacer"></span><span class="muted small">${r.pug ? 'Topform: ' + esc(Object.keys(r.chars || {}).join(', ')) : esc(r.title)}</span></a>`;
 function viewHome() {
   const mine = PLAYERS.get(localStorage.getItem('topform.me'));
-  return `<div class="hero"><h1>Find your character</h1>
-      <p class="muted">See your parses on every boss, and what the best players of your spec do differently.</p>
+  return `<div class="hero"><img class="hero-logo" src="logo.svg" alt="Topform" width="112" height="112">
+      <h1>Topform Raid Lab</h1>
+      <p class="muted">Find your character and see how you did on every boss – compared with players at your level and the best in the world.</p>
       <form class="big-search"><input type="text" class="search" placeholder="Character name" aria-label="Character name" autocomplete="off"><div class="hits" hidden></div></form>
       ${mine ? `<p>Last time: <a href="${link({ p: mine.name })}">${esc(mine.name)}</a></p>` : ''}
-      <p><a class="btn" href="#g=1">📖 Class guides – what the best do on each boss</a> <a class="btn ghost" href="#rl=1">🔒 Raid Leader overblik</a></p>
+    </div>
+    <div class="features">
+      <a class="feature" href="#g=1"><b>📖 Class guides</b><span>What the world's best do on every boss: spell priority, debuffs, trinkets, consumables and opener.</span></a>
+      <a class="feature" href="#rl=1"><b>🔒 Raid Leader overblik</b><span>For raid leaders: consumables, enchants, boss debuffs and deaths across the whole raid.</span></a>
     </div>
     ${IDX.reports.length ? teamSections(t => `<div class="card"><div class="row"><h3>${esc(t.name)}</h3><span class="muted small">${t.pug ? 'raids with other guilds · ' : /^\d/.test(t.name) ? '' : t.cap + '-man · '}${t.reps.length} raid${t.reps.length > 1 ? 's' : ''} · ${t.roster.size} ${t.pug ? 'Topform raiders' : 'raiders'}${t.parent ? ` · mostly from ${esc(t.parent)}` : ''}${t.leaders.length ? ` · raid leaders: ${t.leaders.map(n => PLAYERS.has(n) ? `<a href="${link({ p: n })}">${esc(n)}</a>` : esc(n)).join(', ')}` : ''}</span></div>
         ${t.reps.slice(0, 8).map(raidLine).join('')}
@@ -293,7 +297,9 @@ async function route() {
   v.innerHTML = html; if (!sameBoss) window.scrollTo(0, 0);
   if (after) after();
   lastHash = location.hash;
-  document.title = p ? `${p.name} · Topform Logs` : 'Topform Logs';
+  document.title = p ? `${p.name} · Topform Raid Lab` : h.get('g') ? 'Class guides · Topform Raid Lab' : h.get('rl') ? 'Raid Leader overblik · Topform Raid Lab' : 'Topform Raid Lab';
+  const tab = h.get('rl') ? 'rl' : h.get('g') ? 'g' : 'home';
+  document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === tab));
   const big = v.querySelector('.big-search');
   $('top-search').hidden = !!big;
   if (big) wireSearch(big);
