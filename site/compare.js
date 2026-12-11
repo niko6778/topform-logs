@@ -71,7 +71,16 @@ function viewPlayer(rep, A) {
         <b>${label[g]}</b><span class="small">${g === 'peers' ? 'players ranked a bit above you, with gear and kill time like yours' : `the best ${esc(spec)} ${esc(cls)}s in the world`}${groups[g].length ? ` · ${groups[g].length}` : ' · not fetched yet'}</span></button>`).join('')}
     </div>`;
 
-  if (!tops.length) return header + `<div class="card"><p class="empty">The players to compare with are still being fetched for this boss. Check back in an hour or two – new raids take a few hours to fill in.</p></div>` + abilityOnly(me) + gearCard(me, [], '');
+  if (!tops.length) {
+    const pr = (typeof IDX !== 'undefined' && IDX.progress) || {};
+    const q = pr.queue ? pr.queue.world + pr.queue.peers : null;
+    const next = pr.next && pr.next > Date.now() ? new Date(pr.next).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : null;
+    return header + `<div class="card"><h3>Not compared yet</h3>
+      <p>The ${esc(spec)} ${esc(cls)}s to compare with on ${esc(fight.name)} are in the queue.</p>
+      <p class="small muted">Warcraft Logs lets the site read about 20 comparisons an hour, so new raids fill in over a few hours, newest raids first.
+        ${q ? `Waiting right now: ${q} comparison${q === 1 ? '' : 's'}.` : ''} ${next ? `Next batch around <b>${next}</b>.` : 'The next batch starts within the hour.'}</p>
+      <p class="small muted">Meanwhile: your own numbers and gear are below.</p></div>` + abilityOnly(me) + gearCard(me, [], '');
+  }
 
   // Statistik-tabel: du / dit niveau / verdens top
   const P = groups.peers, W = groups.world;

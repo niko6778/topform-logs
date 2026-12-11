@@ -1,9 +1,11 @@
 # Henter nye logs og udgiver siden på gh-pages-grenen.
+# Warcraft Logs giver 1000 API-point i timen. Er der mere at hente, når de er brugt, venter jobbet selv
+# til de nulstilles og kører en ny omgang (op til ca. 5½ time), og siden udgives efter hver omgang.
 name: Update logs
 on:
   schedule:
     - cron: '17 * * * *'
-    # Raid-aftener (mandag og torsdag, ca. 19-24 dansk tid): hvert 20. minut, så nye kills kommer med undervejs
+    # Raid-aftener (mandag og torsdag, ca. 19-24 dansk tid): oftere, så nye kills kommer med undervejs
     - cron: '37,57 18-22 * * 1,4'
   workflow_dispatch:
   push:
@@ -15,7 +17,7 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
       - name: Get the data from last time
@@ -29,25 +31,37 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Read Warcraft Logs
-        id: fetch
-        continue-on-error: true
+      - name: Read Warcraft Logs and publish, round by round
         env:
           WCL_ID: ${{ secrets.WCL_ID }}
           WCL_SECRET: ${{ secrets.WCL_SECRET }}
           LOGS_URL: ${{ secrets.LOGS_URL }}
-        run: node tools/fetch.mjs pub/data
-      - name: Publish
-        env:
           TOKEN: ${{ github.token }}
         run: |
-          cp -r site/. pub/ && touch pub/.nojekyll
-          sed -i "s/?v=dev/?v=${GITHUB_SHA::8}/g" pub/index.html
-          cd pub && git init -q -b gh-pages
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A && git commit -qm "Update logs"
-          git push -qf "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}" gh-pages
-      - name: Fail if reading Warcraft Logs failed
-        if: steps.fetch.outcome == 'failure'
-        run: exit 1
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          publish() {
+            # Nyeste udgave af siden, også hvis den er ændret mens jobbet kørte
+            git fetch -q --depth 1 origin main && git checkout -q FETCH_HEAD -- site tools
+            sha=$(git rev-parse --short=8 FETCH_HEAD)
+            rm -rf out && mkdir out && cp -r site/. out/ && cp -r pub/data out/ && touch out/.nojekyll
+            sed -i "s/?v=dev/?v=${sha}/g" out/index.html
+            (cd out && git init -q -b gh-pages && git add -A && git commit -qm "Update logs" &&
+              git push -qf "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}" gh-pages)
+          }
+          failed=0
+          start=$(date +%s)
+          for round in 1 2 3 4 5 6; do
+            echo "::group::Round $round"
+            rm -f more.txt
+            node tools/fetch.mjs pub/data || failed=1
+            publish
+            echo "::endgroup::"
+            [ -f more.txt ] || break
+            wait=$(cat more.txt)
+            # Stop i god tid før jobbets grænse; den næste planlagte kørsel tager over
+            [ $(( $(date +%s) - start + wait + 3600 )) -lt 19800 ] || break
+            echo "More to fetch – waiting ${wait}s for new API points"
+            sleep "$wait"
+          done
+          exit $failed

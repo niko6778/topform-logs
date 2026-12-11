@@ -23,7 +23,7 @@ const WORLD_MS = 4 * 864e5;    // hvor længe en liste over verdens top er frisk
 const PEER_MS = 7 * 864e5;
 const DISCOVER_DAYS = 21;      // hvor langt tilbage vi leder efter uploadernes andre logs
 const MIN_KNOWN = 6;           // så mange kendte Topform-raiders skal være med, før en log tælles med
-const END = Date.now() + 50 * 60e3;
+const END = Date.now() + 55 * 60e3; // én omgang; jobbet venter selv på nye point og kører en ny omgang
 
 for (const d of ['', 'fights', 'tops', 'peers']) fs.mkdirSync(path.join(OUT, d), { recursive: true });
 const read = (f, def) => { try { return JSON.parse(fs.readFileSync(path.join(OUT, f), 'utf8')); } catch { return def; } };
@@ -55,7 +55,7 @@ async function gql(query, variables, cost = 3) {
     const res = await fetch(API, {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query: query.replace(/\}\s*$/, ' rateLimitData { limitPerHour pointsSpentThisHour } }'), variables }),
+      body: JSON.stringify({ query: query.replace(/\}\s*$/, ' rateLimitData { limitPerHour pointsSpentThisHour pointsResetIn } }'), variables }),
       signal: AbortSignal.timeout(90e3),
     });
     if (res.status === 429) throw new OutOfPoints('API limit reached');
@@ -348,12 +348,19 @@ if (!WCL_ID || !WCL_SECRET) {
       if (k && k.r) { const pk = key + '-b' + band(k); if (!peers.has(pk)) peers.set(pk, [fight, p, k, p.s]); }
     }
     const age = f => (read(f, null) || { at: 0 }).at;
+    const fresh = (f, ms) => { const x = read(f, null); return x && x.v === 2 && x.done && Date.now() - x.at < ms; };
+    status.queue = { world: [...world.keys()].filter(k => !fresh(`tops/${k}.json`, WORLD_MS)).length, peers: [...peers.keys()].filter(k => !fresh(`peers/${k}.json`, PEER_MS)).length };
+    console.log(`Waiting: world top ${status.queue.world}, your level ${status.queue.peers}`);
     for (const [key, args] of [...world].sort((a, b) => age(`tops/${a[0]}.json`) - age(`tops/${b[0]}.json`))) await attempt('world ' + key, () => updateWorld(...args));
     for (const [key, args] of [...peers].sort((a, b) => age(`peers/${a[0]}.json`) - age(`peers/${b[0]}.json`))) await attempt('peers ' + key, () => updatePeers(...args));
     console.log('All done.');
   } catch (e) {
     if (!(e instanceof OutOfPoints)) { save(); throw e; }
     console.log('Stopping:', e.message);
+    // Sig til jobbet, at der er mere at hente, og hvor længe der er til nye point
+    const wait = /time is up/.test(e.message) ? 0 : Math.max(60, (points && points.pointsResetIn) || 900) + 30;
+    fs.writeFileSync('more.txt', String(wait));
+    status.next = Date.now() + wait * 1000;
   }
   index.progress = { at: Date.now(), ...status };
   save();
