@@ -90,6 +90,7 @@ async function viewRL(h) {
 }
 
 // Pr. spiller over alle kills i raidet
+const shortBoss = n => String(n).split(',')[0];
 function rlRows(fights) {
   const by = new Map();
   // En slot tæller kun som "mangler enchant", når mindst halvdelen af raidet har en enchant på den slot
@@ -97,56 +98,56 @@ function rlRows(fights) {
   for (const { d } of fights) for (const p of Object.values(d.players)) for (const g of (p.s.gear && p.s.gear.items) || []) { slotAll.set(g.slot, (slotAll.get(g.slot) || 0) + 1); if (g.ench) slotHave.set(g.slot, (slotHave.get(g.slot) || 0) + 1); }
   const usual = slot => (slotHave.get(slot) || 0) >= 0.5 * (slotAll.get(slot) || 1);
   for (const { f, d } of fights) for (const [name, p] of Object.entries(d.players)) {
-    const r = by.get(name) || by.set(name, { name, cls: p.cls, role: p.role, n: 0, cons: RL_CONSUMES.map(() => 0), pots: 0, deaths: 0, active: [], weapon: 0, weaponN: 0, ench: new Set() }).get(name);
-    const s = p.s; r.n++;
-    RL_CONSUMES.forEach(([, re, min], i) => { if ((s.auras || []).some(a => re.test(a.name) && a.uptime >= min)) r.cons[i]++; });
-    r.pots += (s.pots || 0) + (s.casts || []).filter(c => POTION_RE.test(c.name) && !/healthstone/i.test(c.name)).reduce((a, c) => a + c.count, 0) > 0 ? 1 : 0;
-    r.deaths += s.deaths || 0;
+    const r = by.get(name) || by.set(name, { name, cls: p.cls, role: p.role, n: 0, cons: RL_CONSUMES.map(() => 0), miss: { cons: RL_CONSUMES.map(() => []), pot: [], weapon: [], deaths: [] }, pots: 0, deaths: 0, active: [], weapon: 0, weaponN: 0, ench: new Set() }).get(name);
+    const s = p.s, boss = shortBoss(f.name); r.n++;
+    RL_CONSUMES.forEach(([, re, min], i) => { if ((s.auras || []).some(a => re.test(a.name) && a.uptime >= min)) r.cons[i]++; else r.miss.cons[i].push(boss); });
+    const potted = (s.pots || 0) + (s.casts || []).filter(c => POTION_RE.test(c.name) && !/healthstone/i.test(c.name)).reduce((a, c) => a + c.count, 0) > 0;
+    if (potted) r.pots++; else r.miss.pot.push(boss);
+    if (s.deaths) { r.deaths += s.deaths; r.miss.deaths.push(boss + (s.deaths > 1 ? ` ×${s.deaths}` : '')); }
     if (s.activePct != null) r.active.push(s.activePct);
     const items = (s.gear && s.gear.items) || [];
     const mh = items.find(g => g.slot === 15);
-    if (mh) { r.weaponN++; if (mh.temp) r.weapon++; }
+    if (mh) { r.weaponN++; if (mh.temp) r.weapon++; else r.miss.weapon.push(boss); }
     for (const g of items) if (!g.ench && ENCHANT_SLOTS.includes(g.slot) && usual(g.slot)) r.ench.add(SLOT_NAMES[g.slot]);
   }
   return [...by.values()].map(r => {
-    const issues = [];
-    if (r.cons[0] < r.n) issues.push(`no flask/elixir on ${r.n - r.cons[0]} of ${r.n}`);
-    if (r.cons[1] < r.n) issues.push(`no food on ${r.n - r.cons[1]} of ${r.n}`);
-    if (r.weaponN && r.weapon < r.weaponN) issues.push('no weapon oil/stone');
-    if (r.ench.size) issues.push(`missing enchant: ${[...r.ench].join(', ')}`);
-    if (r.deaths) issues.push(`${r.deaths} death${r.deaths > 1 ? 's' : ''}`);
+    const issues = [r.cons[0] < r.n, r.cons[1] < r.n, r.weaponN && r.weapon < r.weaponN, r.ench.size, r.deaths].filter(Boolean);
     return { ...r, act: r.active.length ? mean(r.active) : null, issues };
   }).sort((a, b) => b.issues.length - a.issues.length || a.name.localeCompare(b.name));
 }
 
 function rlSummary(fights) {
-  const rows = rlRows(fights), n = rows.length;
-  const count = fn => rows.filter(fn).length;
-  const pts = [
-    [count(r => r.cons[0] < r.n), 'without a flask or elixir on at least one boss'],
-    [count(r => r.cons[1] < r.n), 'without food buff on at least one boss'],
-    [count(r => r.weaponN && r.weapon < r.weaponN), 'without weapon oil or sharpening stone'],
-    [count(r => r.ench.size), 'with missing enchants'],
-    [count(r => r.pots === 0), 'who used no potion on any boss'],
-    [count(r => r.deaths > 0), 'who died at least once on a kill'],
-  ].filter(([k]) => k > 0).sort((a, b) => b[0] - a[0]);
-  const missingDuties = rlDutyStatus(fights).filter(x => x.status === 'missing' || x.status === 'bad');
-  return `<div class="card"><h3>Biggest wins for the raid</h3>${how('exact', `From ${fights.length} boss kill${fights.length > 1 ? 's' : ''} in this raid. Consumables count when they were up for at least half the fight. Enchants count only on slots where most of the raid has one.`)}
-    <ul class="notes">${pts.map(([k, t]) => `<li><b>${k} of ${n}</b> ${t}</li>`).join('')}
-    ${missingDuties.length ? `<li><b>Boss debuffs too low or missing:</b> ${[...new Set(missingDuties.map(x => x.name))].map(n => { const xs = missingDuties.filter(y => y.name === n); return `${esc(n)} (${xs.some(y => y.who.length) ? 'about ' + pct(mean(xs.map(y => y.up)), 0) : 'nobody'}, aim ${pct(xs[0].x.target, 0)}+)`; }).join(', ')} – see below which bosses.</li>` : ''}
-    ${!pts.length && !missingDuties.length ? '<li class="ok-txt">Nothing big to fix – consumables, enchants and boss debuffs look good.</li>' : ''}</ul></div>`;
+  const rows = rlRows(fights), n = rows.length, all = fights.length;
+  const nm = r => `<a href="${link({ p: r.name })}" style="color:${CLASS_COLOR[r.cls] || 'inherit'}">${esc(r.name)}</a>`;
+  const bosses = xs => (xs.length >= all ? '<span class="muted">all bosses</span>' : `<span class="muted">${xs.map(esc).join(', ')}</span>`);
+  // Hver linje kan foldes ud: hvem, og på hvilke bosser
+  const items = [
+    ['without a flask or elixir on a boss', rows.filter(r => r.miss.cons[0].length), r => bosses(r.miss.cons[0])],
+    ['without food buff on a boss', rows.filter(r => r.miss.cons[1].length), r => bosses(r.miss.cons[1])],
+    ['skipped a potion on a boss', rows.filter(r => r.miss.pot.length), r => bosses(r.miss.pot)],
+    ['without weapon oil or sharpening stone', rows.filter(r => r.miss.weapon.length), r => bosses(r.miss.weapon)],
+    ['with missing enchants', rows.filter(r => r.ench.size), r => `<span class="muted">${esc([...r.ench].join(', '))}</span>`],
+    ['died on a kill', rows.filter(r => r.miss.deaths.length), r => `<span class="muted">${r.miss.deaths.map(esc).join(', ')}</span>`],
+  ].filter(([, who]) => who.length).sort((a, b) => b[1].length - a[1].length);
+  const bad = rlDutyStatus(fights).filter(x => x.status === 'missing' || x.status === 'bad');
+  const dutyNames = [...new Set(bad.map(x => x.name))];
+  return `<div class="card"><h3>Biggest wins for the raid</h3>${how('exact', `${all} boss kill${all > 1 ? 's' : ''}. Consumables count when up for half the fight or more; enchants only on slots most of the raid has enchanted. Click a line for who and which bosses.`)}
+    <div class="wins">${items.map(([t, who, det]) => `<details><summary><b>${who.length} of ${n}</b> ${t}</summary><ul>${who.map(r => `<li>${nm(r)} – ${det(r)}</li>`).join('')}</ul></details>`).join('')}
+    ${dutyNames.length ? `<details><summary><b>${dutyNames.length}</b> boss debuff${dutyNames.length > 1 ? 's' : ''} below aim</summary><ul>${dutyNames.map(nmD => { const xs = bad.filter(y => y.name === nmD);
+      return `<li><b>${esc(nmD)}</b> – <span class="muted">${xs.map(y => `${esc(shortBoss(y.boss))} ${y.who.length ? pct(y.up, 0) : 'nobody'}`).join(', ')} (aim ${pct(xs[0].x.target, 0)}+)</span></li>`; }).join('')}</ul></details>` : ''}
+    ${!items.length && !dutyNames.length ? '<p class="ok-txt">Nothing big to fix – consumables, enchants and boss debuffs look good.</p>' : ''}</div></div>`;
 }
 
 function rlPlayers(fights) {
   const rows = rlRows(fights);
-  const cell = (ok, txt) => `<td class="num ${ok ? 'ok-txt' : 'bad-txt'}">${txt}</td>`;
+  const cell = (ok, txt, miss) => `<td class="num ${ok ? 'ok-txt' : 'bad-txt'}"${!ok && miss && miss.length ? ` title="Missing on: ${esc(miss.join(', '))}"` : ''}>${txt}</td>`;
   return `<div class="card table-wrap"><h3>Players</h3>${how('exact', 'Each column counts boss kills in this raid. Red means it was missing on at least one boss. Sorted by most things to fix.')}
     <table class="cmp rl"><thead><tr><th>Player</th><th class="num">Kills</th><th class="num">Flask / elixir</th><th class="num">Food</th><th class="num">Potion used</th><th class="num">Weapon oil/stone</th><th>Enchants</th><th class="num">Deaths</th><th class="num" title="Time spent casting or attacking">Active</th></tr></thead><tbody>
     ${rows.map(r => `<tr><td><a href="${link({ p: r.name })}" style="color:${CLASS_COLOR[r.cls] || 'inherit'}">${esc(r.name)}</a> <span class="muted small">${esc(r.role === 'healers' ? 'healer' : r.role === 'tanks' ? 'tank' : '')}</span></td><td class="num">${r.n}</td>
-      ${cell(r.cons[0] === r.n, `${r.cons[0]}/${r.n}`)}${cell(r.cons[1] === r.n, `${r.cons[1]}/${r.n}`)}${cell(r.pots > 0, `${r.pots}/${r.n}`)}
-      ${r.weaponN ? cell(r.weapon === r.weaponN, `${r.weapon}/${r.weaponN}`) : '<td class="num muted">–</td>'}
+      ${cell(r.cons[0] === r.n, `${r.cons[0]}/${r.n}`, r.miss.cons[0])}${cell(r.cons[1] === r.n, `${r.cons[1]}/${r.n}`, r.miss.cons[1])}${cell(r.pots === r.n, `${r.pots}/${r.n}`, r.miss.pot)}
+      ${r.weaponN ? cell(r.weapon === r.weaponN, `${r.weapon}/${r.weaponN}`, r.miss.weapon) : '<td class="num muted">–</td>'}
       <td class="${r.ench.size ? 'bad-txt' : 'ok-txt'} small">${r.ench.size ? esc([...r.ench].join(', ')) : 'all'}</td>
-      ${cell(!r.deaths, r.deaths)}<td class="num ${r.act != null && r.act < 0.85 ? 'bad-txt' : ''}">${pct(r.act, 0)}</td></tr>`).join('')}</tbody></table></div>`;
+      ${cell(!r.deaths, r.deaths, r.miss.deaths)}<td class="num ${r.act != null && r.act < 0.85 ? 'bad-txt' : ''}">${pct(r.act, 0)}</td></tr>`).join('')}</tbody></table></div>`;
 }
 
 // Boss-debuffs: hvor længe var de oppe, når der var en der kunne lægge dem?
@@ -192,8 +193,8 @@ function rlBuffs(fights) {
     <ul class="notes">${rows.map(r => `<li><b>${esc(r.name)}</b> (${esc(r.cls)}): ${pct(r.have / r.all, 0)} of players${r.missing.size ? ` – missing most: ${[...r.missing].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([n, k]) => `${esc(n)} (${k})`).join(', ')}` : ''}</li>`).join('')}</ul></div>`;
 }
 
-// ---------- Warlock curses: én curse pr. warlock ----------
-const CURSES = [['Curse of the Elements', /curse of the elements/i], ['Curse of Shadow', /curse of shadow/i], ['Curse of Recklessness', /curse of recklessness/i]];
+// ---------- Warlock curses: hvilken var oppe, hvor længe, og var det den rigtige? ----------
+const CURSES = [['Curse of the Elements', /curse of the elements/i, 300], ['Curse of Shadow', /curse of shadow/i, 300], ['Curse of Recklessness', /curse of recklessness/i, 120]];
 // Hvem i raidet får mest ud af hver curse (groft, ud fra class/spec)
 const curseFor = p => {
   if (p.role === 'healers' || p.role === 'tanks') return null;
@@ -202,38 +203,27 @@ const curseFor = p => {
   if (p.cls === 'Mage' || (p.cls === 'Shaman' && p.spec === 'Elemental')) return 'Curse of the Elements';
   return null;
 };
+const shortCurse = n => n.replace('Curse of ', '').replace(/^the /, '');
 function rlCurses(fights, lockTops) {
   const rows = fights.map(({ f, d }) => {
     const ps = Object.entries(d.players);
-    const locks = ps.filter(([, p]) => p.cls === 'Warlock');
-    if (!locks.length) return null;
-    const used = CURSES.map(([name, re]) => ({ name, who: ps.filter(([, p]) => (p.s.casts || []).some(c => re.test(c.name))).map(([n]) => n) })).filter(c => c.who.length);
-    // Raidets skade fordelt på hvem der har gavn af hvilken curse
+    if (!ps.some(([, p]) => p.cls === 'Warlock')) return null;
+    const lenMs = f.endTime - f.startTime;
+    const used = CURSES.map(([name, re, dur]) => ({ name, ...dutyUptime({ re, dur }, ps, lenMs) })).filter(c => c.who.length).sort((a, b) => b.up - a.up);
     const dmg = {}; let all = 0;
-    for (const [, p] of ps) { const c = curseFor(p); const t = p.s.total || 0; if (c) { dmg[c] = (dmg[c] || 0) + t; all += t; } }
-    const byDmg = Object.entries(dmg).sort((a, b) => b[1] - a[1]);
-    // Verdens bedste warlocks på samme boss
+    for (const [, p] of ps) { const c = curseFor(p); if (c) { dmg[c] = (dmg[c] || 0) + (p.s.total || 0); all += p.s.total || 0; } }
+    const best = Object.entries(dmg).sort((a, b) => b[1] - a[1])[0];
     const tops = lockTops[f.id] || [];
-    const topUse = CURSES.map(([name, re]) => ({ name, k: tops.filter(t => (t.casts || []).some(c => re.test(c.name))).length })).filter(x => x.k).sort((a, b) => b.k - a.k);
-    return { f, locks: locks.length, used, byDmg, all, tops: tops.length, topUse };
+    const pick = CURSES.map(([name, re]) => ({ name, k: tops.filter(t => (t.casts || []).some(c => re.test(c.name))).length })).filter(x => x.k).sort((a, b) => b.k - a.k)[0];
+    const rec = best ? best[0] : pick ? pick.name : null; // jeres raid vejer tungest, når der kun er få warlocks
+    const why = [best && all ? `${pct(best[1] / all, 0)} of your raid's damage is helped by ${best[0]}` : '', pick ? `world top warlocks use ${pick.name} (${pick.k} of ${tops.length})` : ''].filter(Boolean).join('; ');
+    return { f, used, rec, why };
   }).filter(Boolean);
   if (!rows.length) return '';
-  const li = r => {
-    const unused = CURSES.map(c => c[0]).filter(n => !r.used.some(u => u.name === n));
-    const best = r.byDmg[0], pick = r.topUse[0];
-    // Én anbefaling: verdens bedste warlocks vs. hvem i JERES raid der har gavn af hvilken curse
-    const mine = r.used.map(u => u.name);
-    let advice = '', rec = null;
-    if (pick && best && pick.name !== best[0]) { rec = best[0]; advice = `The best warlocks in the world mostly use <b>${esc(pick.name)}</b> here (${pick.k} of ${r.tops}) – but they often raid with several warlocks and mages. In your raid, players helped by <b>${esc(best[0])}</b> did <b>${pct(best[1] / r.all, 0)}</b> of the damage, so with ${r.locks} warlock${r.locks > 1 ? 's' : ''} that is likely better for the raid as a whole.`; }
-    else if (pick) { rec = pick.name; advice = `${pick.k} of the ${r.tops} best warlocks in the world use <b>${esc(pick.name)}</b> here${best && best[0] === pick.name ? `, and it also fits your raid (${pct(best[1] / r.all, 0)} of your damage is helped by it)` : ''}.`; }
-    else if (best && r.all) { rec = best[0]; advice = `Players helped by <b>${esc(best[0])}</b> did ${pct(best[1] / r.all, 0)} of your raid's damage. (What the world's best warlocks pick here is not collected yet.)`; }
-    const verdict = !rec ? '' : mine.includes(rec) ? ' <span class="ok-txt">You already use it.</span>' : ` <span class="warn-txt">Try ${esc(rec)} instead of ${mine.length ? esc(mine[0]) : 'nothing'}.</span>`;
-    const usedTxt = r.used.length ? r.used.map(u => `<b>${esc(u.name)}</b> (${u.who.map(esc).join(', ')})`).join(', ') : '<b class="bad-txt">no curse</b>';
-    const tooFew = r.used.length < Math.min(r.locks, CURSES.length);
-    return `<li><b>${esc(r.f.name)}</b>: ${r.locks} warlock${r.locks > 1 ? 's' : ''} → room for ${r.locks} curse${r.locks > 1 ? 's' : ''}. Used: ${usedTxt}.${tooFew ? ' <span class="bad-txt">Fewer curses than warlocks.</span>' : ''}
-      ${unused.length && !tooFew ? `<span class="muted"> ${unused.map(esc).join(' and ')} can't also be up – each warlock can only keep one curse on the boss.</span>` : ''}
-      ${advice ? `<div class="small" style="margin-top:3px">Suggestion: ${advice}${verdict}</div>` : ''}</li>`;
-  };
-  return `<div class="card"><h3>Warlock curses</h3>${how('est', 'Each warlock can keep one curse on the boss, so with one warlock only one curse can be up. The suggestion uses what the world\'s best warlocks pick on that boss (from the class guides – missing until they are collected) and a rough split of your raid\'s damage by who benefits from each curse.')}
-    <ul class="notes">${rows.map(li).join('')}</ul></div>`;
+  return `<div class="card table-wrap"><h3>Warlock curses</h3>${how('est', 'Uptime is estimated from casts. “Best pick” weighs who in your raid benefits most – hover it for why.')}
+    <table class="cmp"><thead><tr><th>Boss</th><th>Curse up</th><th class="num">Uptime</th><th>Best pick</th></tr></thead><tbody>
+    ${rows.map(r => { const main = r.used[0], right = main && r.rec === main.name;
+      return `<tr><td>${esc(shortBoss(r.f.name))}</td><td>${main ? `${esc(shortCurse(main.name))} <span class="muted small">${esc(main.who.join(', '))}</span>` : '<span class="bad-txt">none</span>'}</td>
+        <td class="num ${!main ? '' : main.up >= 0.9 ? 'ok-txt' : main.up >= 0.7 ? 'warn-txt' : 'bad-txt'}">${main ? pct(main.up, 0) : '–'}</td>
+        <td title="${esc(r.why)}">${r.rec ? (right ? `<span class="ok-txt">✓ ${esc(shortCurse(r.rec))}</span>` : `<span class="warn-txt">${esc(shortCurse(r.rec))}</span>`) : '<span class="muted">–</span>'}</td></tr>`; }).join('')}</tbody></table></div>`;
 }

@@ -394,3 +394,9 @@ nav.tabs a.on { color: var(--text); background: var(--info-bg); box-shadow: inse
 .duty .tip { display: none; position: absolute; left: 0; top: 100%; z-index: 20; width: 300px; margin-top: 6px; padding: 8px 10px; border-radius: 8px; background: var(--card); border: 1px solid var(--line-2); box-shadow: 0 8px 24px rgba(0,0,0,.4); font-size: 12px; font-weight: 400; color: var(--text); white-space: normal; }
 .duty:hover .tip, .duty:focus .tip { display: block; }
 table.duties { overflow: visible; }
+/* Raid Leader: fold-ud linjer */
+.wins details { border-top: 1px solid var(--line); padding: 7px 2px; }
+.wins details:first-child { border-top: 0; }
+.wins summary { cursor: pointer; }
+.wins ul { margin: 6px 0 2px 18px; padding: 0; columns: 2 260px; font-size: 12.5px; }
+.wins li { margin: 2px 0; break-inside: avoid; }
