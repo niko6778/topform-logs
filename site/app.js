@@ -43,8 +43,8 @@ function buildTeams() {
     const size = sizeOf(rep), cap = size > 25 ? 40 : size > 12 ? 20 : 10;
     const names = Object.keys(rep.chars || {});
     let best = named.find(t => (t.cfg.reports || []).includes(rep.code));
-    if (!best && cap < 40) {
-      const hits = named.map(t => ({ t, n: names.filter(n => t.keys.has(nameKey(n))).length })).filter(x => x.n).sort((a, b) => b.n - a.n);
+    if (!best) {
+      const hits = named.filter(t => (t.cfg.size || 20) === cap).map(t => ({ t, n: names.filter(n => t.keys.has(nameKey(n))).length })).filter(x => x.n).sort((a, b) => b.n - a.n);
       if (hits.length) best = hits[0].t;
     }
     if (best) { best.cap = best.cap || cap; if (!TEAMS.includes(best)) TEAMS.push(best); }

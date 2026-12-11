@@ -178,7 +178,7 @@ async function discover(found) {
       const names = rep ? rep.masterData.actors.map(a => a.name) : [];
       const overlap = names.filter(n => known.has(n)).length;
       const kills = rep ? rep.fights.filter(f => f.encounterID > 0 && f.kill).length : 0;
-      if (overlap >= MIN_KNOWN && kills) { found.set(c.code, 'www.warcraftlogs.com'); console.log(`  found ${c.code}: ${overlap} Topform raiders, ${kills} kills`); }
+      if (overlap >= Math.min(MIN_KNOWN, Math.ceil(names.length * 0.5)) && kills) { found.set(c.code, 'www.warcraftlogs.com'); console.log(`  found ${c.code}: ${overlap} Topform raiders, ${kills} kills`); }
       else if (overlap < 3 && Date.now() - c.endTime > 864e5) index.rejected.push(c.code); // færdige logs (næsten) uden Topform: aldrig igen
     });
   }
