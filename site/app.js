@@ -106,7 +106,9 @@ function viewRaid(rep) {
 
 // Skal være magen til topKey i tools/fetch.mjs
 const topKey = (f, p) => `${f.enc}-${f.size || 0}-${f.diff || 0}-${p.cls}-${p.spec}-${p.role === 'healers' ? 'hps' : 'dps'}`.replace(/[^\w-]/g, '');
-const unpack = s => ({ ...s, events: (s.ev || []).map(([timestamp, abilityGameID]) => ({ timestamp, abilityGameID })), abilityById: new Map(Object.entries(s.names || {}).map(([id, [name, icon]]) => [+id, { name, icon }])) });
+// Miss % regnes om her, så data hentet før rettelsen 11/12 også bliver rigtige
+const fixMiss = a => ({ ...a, missPct: a.misses ? a.misses / Math.max(a.uses || 0, a.hits + a.misses, 1) : 0 });
+const unpack = s => ({ ...s, abil: (s.abil || []).map(fixMiss), events: (s.ev || []).map(([timestamp, abilityGameID]) => ({ timestamp, abilityGameID })), abilityById: new Map(Object.entries(s.names || {}).map(([id, [name, icon]]) => [+id, { name, icon }])) });
 
 async function viewBoss(p, rep, f) {
   const data = await getJson(`fights/${rep.code}-${f.id}.json`);
