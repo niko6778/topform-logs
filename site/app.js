@@ -297,9 +297,11 @@ window.addEventListener('hashchange', route);
 document.addEventListener('click', e => {
   const g = e.target.closest('[data-group]');
   if (g && !g.disabled) { e.preventDefault(); const h = new URLSearchParams(location.hash.slice(1)); h.set('c', g.dataset.group); location.hash = h; return; }
+  const z = e.target.closest('[data-tlzoom]');
+  if (z && TL) { TL.zoom = +z.dataset.tlzoom; $('timeline').innerHTML = timelineInner(); return; }
   if (e.target.closest('[data-act="share"]')) { e.preventDefault(); share(); }
 });
-document.addEventListener('change', e => { if (e.target.dataset.change === 'pickRaidBoss') { const h = new URLSearchParams(location.hash.slice(1)); h.set('b', e.target.value); location.hash = h; return; } if (e.target.dataset.change === 'pickFight') { const h = new URLSearchParams(location.hash.slice(1)); h.set('f', e.target.value); location.hash = h; } });
+document.addEventListener('change', e => { if (e.target.dataset.change === 'tlwho' && TL) { TL.who = +e.target.value; $('timeline').innerHTML = timelineInner(); return; } if (e.target.dataset.change === 'pickRaidBoss') { const h = new URLSearchParams(location.hash.slice(1)); h.set('b', e.target.value); location.hash = h; return; } if (e.target.dataset.change === 'pickFight') { const h = new URLSearchParams(location.hash.slice(1)); h.set('f', e.target.value); location.hash = h; } });
 $('theme').addEventListener('click', () => { const r = document.documentElement; r.dataset.theme = r.dataset.theme === 'dark' ? 'light' : 'dark'; localStorage.setItem('topform.theme', r.dataset.theme); });
 document.documentElement.dataset.theme = localStorage.getItem('topform.theme') || 'dark';
 wireSearch($('top-search'));

@@ -313,3 +313,25 @@ table.spells td.spell div { display: flex; flex-direction: column; gap: 2px; }
 .two span { font-size: 11.5px; color: var(--muted); }
 .two .d { font-size: 11px; }
 details.rare { margin-top: 10px; }
+/* Tidslinje med tidsakse, zoom og åbning */
+.tl-row { grid-template-columns: 230px 1fr; }
+.tl-lane { position: relative; overflow: hidden; }
+.tl-lane.gaps { margin-left: 0; height: 10px; margin-bottom: 3px; }
+.tl-lane.icons { height: 24px; }
+.tl-grid i { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--line); }
+.tl-axis { position: relative; height: 16px; }
+.tl-axis span { position: absolute; transform: translateX(-50%); font-size: 10.5px; color: var(--muted); white-space: nowrap; }
+.tl-axis span:first-child { transform: none; }
+.tl-row.axis { margin: 10px 0 0; }
+.tl-ic { position: absolute; top: 2px; width: 20px; height: 20px; margin-left: -10px; border-radius: 4px; overflow: hidden; box-shadow: 0 0 0 1px var(--card); }
+.tl-ic img { width: 100%; height: 100%; display: block; }
+.tl-over { position: absolute; top: 0; bottom: 0; right: 0; background: repeating-linear-gradient(45deg, transparent 0 4px, var(--line-2) 4px 6px); opacity: .6; }
+.tl-name .ab-icon { width: 16px; height: 16px; vertical-align: -3px; }
+.seg-mini { display: inline-flex; border: 1px solid var(--line-2); border-radius: 8px; overflow: hidden; margin-right: 8px; }
+.seg-mini button { background: none; border: 0; color: var(--muted); padding: 5px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+.seg-mini button + button { border-left: 1px solid var(--line-2); }
+.seg-mini button.on { background: var(--info-bg); color: var(--text); font-weight: 600; }
+table.opener td { padding: 5px 10px; }
+table.opener .op { display: inline-flex; align-items: center; gap: 8px; }
+table.opener tr.diff td { background: rgba(255, 170, 0, .08); }
+@media (max-width: 800px) { .tl-row { grid-template-columns: 120px 1fr; } }

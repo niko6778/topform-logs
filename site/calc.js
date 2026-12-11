@@ -182,6 +182,23 @@ function castGaps(events, fight, minGap = 2500) {
   return gaps;
 }
 
+// Rigtig stilstand: tid hvor man hverken caster (fra cast-start), channeler eller er i global cooldown.
+// ev/bc: [[tid, spell-id]] for casts og cast-starter (bc kan mangle i ældre data). nameFn: id → navn.
+const CHANNEL_MS = { 'Mind Flay': 3000, 'Arcane Missiles': 5000, 'Drain Life': 5000, 'Drain Mana': 5000, 'Drain Soul': 15000, 'Health Funnel': 10000,
+  'Blizzard': 8000, 'Hurricane': 10000, 'Tranquility': 10000, 'Volley': 6000, 'Rain of Fire': 8000, 'Evocation': 8000, 'First Aid': 8000, 'Penance': 2000 };
+function idleGaps(ev, bc, nameFn, endMs, minGap = 2000) {
+  const spans = [];
+  for (const [t, id] of ev || []) spans.push([t, t + Math.max(1500, CHANNEL_MS[nameFn(id)] || 0)]);
+  const casts = (ev || []).slice().sort((a, b) => a[0] - b[0]);
+  for (const [bt, id] of bc || []) { const c = casts.find(([t, cid]) => cid === id && t >= bt && t - bt < 6000); if (c) spans.push([bt, c[0]]); }
+  spans.sort((a, b) => a[0] - b[0]);
+  const gaps = [];
+  let busy = 0;
+  for (const [s, e] of spans) { if (s - busy >= minGap) gaps.push({ from: busy, to: s, len: s - busy }); busy = Math.max(busy, e); }
+  if (endMs - busy >= minGap) gaps.push({ from: busy, to: endMs, len: endMs - busy });
+  return gaps;
+}
+
 // ---------- Gear ----------
 const SLOT_NAMES = ['Head', 'Neck', 'Shoulder', 'Shirt', 'Chest', 'Waist', 'Legs', 'Feet', 'Wrist', 'Hands', 'Ring 1', 'Ring 2', 'Trinket 1', 'Trinket 2', 'Back', 'Main hand', 'Off hand', 'Ranged', 'Tabard'];
 // Slots hvor man (næsten) altid kan få en enchant. Andre slots tjekkes kun, hvis de fleste andre har en der.

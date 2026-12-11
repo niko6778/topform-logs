@@ -175,7 +175,7 @@ function viewPlayer(rep, A) {
         <td><a href="https://www.warcraftlogs.com/reports/${esc(t.code)}#fight=${t.fight.id}&source=${t.actor.id}" target="_blank" rel="noopener">log ↗</a></td></tr>`).join('')}</tbody></table>
       ${groups[other].length ? `<p class="small" style="margin:10px 0 0"><a href="#" data-group="${other}">Compare with ${label[other].toLowerCase()} instead →</a></p>` : ''}</div>`;
 
-  return header + diffCard + coachCard + curveCard(me, tops, unit, label[group].toLowerCase()) + gearCard(me, tops, label[group].toLowerCase()) + abilTable + aurasCard + castsCard + timelineCard(me, tops.find(t => t.ev && t.ev.length), fight) + whoCard;
+  return header + diffCard + coachCard + curveCard(me, tops, unit, label[group].toLowerCase()) + gearCard(me, tops, label[group].toLowerCase()) + abilTable + aurasCard + castsCard + timelineCard(me, tops, fight) + whoCard;
 }
 
 // Når der ingen at sammenligne med er: vis bare spillerens egne tal
@@ -228,26 +228,61 @@ function gearCard(me, tops, who) {
       <td>${r.todo ? `<span class="pill bad">${esc(r.todo)}</span>` : r.hint ? `<span class="pill">${esc(r.hint)}</span>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
 }
 
-// Tidslinje: hvornår blev evner med få casts (cooldowns) brugt, og hvor var der pauser
-function timelineCard(me, best, fight) {
+// ---------- Tidslinje: cooldowns, pauser og åbning, i rigtig tid ----------
+// TL holder tilstanden, så zoom og valg af spiller kan tegnes om uden at hente data igen.
+let TL = null;
+function timelineCard(me, tops, fight) {
   if (!me.events || !me.events.length) return '';
-  const lane = (s, len, label) => {
+  TL = { me, others: tops.filter(t => t.events && t.events.length), fight, zoom: 0, who: 0 };
+  return `<div class="card" id="timeline">${timelineInner()}</div>`;
+}
+function timelineInner() {
+  const { me, others, fight, zoom, who } = TL;
+  const other = others[who] || null;
+  const myLen = fight.endTime - fight.startTime, otherLen = other ? other.dur * 1000 : 0;
+  const full = Math.max(myLen, otherLen);
+  const len = zoom ? Math.min(zoom * 1000, full) : full;
+  const step = len <= 20e3 ? 2e3 : len <= 60e3 ? 5e3 : len <= 180e3 ? 15e3 : 30e3;
+  const pos = t => (t / len * 100).toFixed(3) + '%';
+  const ticks = [];
+  for (let t = 0; t <= len + 1; t += step) ticks.push(t);
+  const axis = `<div class="tl-row axis"><span></span><div class="tl-axis">${ticks.map(t => `<span style="left:${pos(t)}">${secs(t)}</span>`).join('')}</div></div>`;
+  const grid = `<div class="tl-grid">${ticks.map(t => `<i style="left:${pos(t)}"></i>`).join('')}</div>`;
+  const nameOf = (s, id) => (s.abilityById && s.abilityById.get(id)) || (me.abilityById && me.abilityById.get(id)) || { name: '#' + id };
+  const lane = (s, ownLen, label) => {
+    const evs = s.events.filter(e => e.timestamp <= len);
     const byAb = new Map();
-    for (const e of s.events || []) { const k = e.abilityGameID; (byAb.get(k) || byAb.set(k, []).get(k)).push(e.timestamp); }
-    const cds = [...byAb.entries()].filter(([, ts]) => ts.length <= 12).map(([id, ts]) => ({ id, ts, ab: s.abilityById && s.abilityById.get(id) }));
-    const gaps = castGaps(s.events || [], { startTime: 0, endTime: len });
-    const gapTotal = gaps.reduce((a, g) => a + g.len, 0);
-    return `<div class="tl-block"><div class="tl-head"><b>${esc(label)}</b> <span class="small muted">${gaps.length} pauses of 2.5 s+ · ${secs(gapTotal)} without casting</span></div>
-      <div class="tl-lane gaps">${gaps.map(g => `<span class="tl-gap" style="left:${g.from / len * 100}%;width:${g.len / len * 100}%" title="No casts ${secs(g.from)}–${secs(g.to)} (${(g.len / 1000).toFixed(1)}s)"></span>`).join('')}</div>
-      ${cds.map(c => `<div class="tl-row"><span class="tl-name">${c.ab ? abilityIcon(c.ab) + ' ' + esc(c.ab.name) : '#' + c.id}</span><div class="tl-lane">${c.ts.map(t =>
-        `<span class="tl-mark" style="left:${t / len * 100}%" title="${esc(c.ab ? c.ab.name : '')} at ${secs(t)}"></span>`).join('')}</div></div>`).join('')}
+    for (const e of s.events) (byAb.get(e.abilityGameID) || byAb.set(e.abilityGameID, []).get(e.abilityGameID)).push(e.timestamp);
+    const cds = [...byAb.entries()].filter(([, ts]) => ts.length <= 12).sort((a, b) => a[1][0] - b[1][0]);
+    const gaps = idleGaps(s.events.map(e => [e.timestamp, e.abilityGameID]), null, id => nameOf(s, id).name, ownLen, 2500);
+    const inView = gaps.filter(g => g.from < len);
+    const over = ownLen < len ? `<span class="tl-over" style="left:${pos(ownLen)}" title="Fight over at ${secs(ownLen)}"></span>` : '';
+    const castsLane = zoom ? `<div class="tl-row"><span class="tl-name"><b>Every cast</b></span><div class="tl-lane icons">${grid}${evs.map(e => { const ab = nameOf(s, e.abilityGameID);
+      return `<span class="tl-ic" style="left:${pos(e.timestamp)}" title="${esc(ab.name)} at ${secs(e.timestamp)}">${ab.icon ? `<img src="${esc(ICON(ab.icon))}" alt="" loading="lazy">` : ''}</span>`; }).join('')}${over}</div></div>` : '';
+    return `<div class="tl-block"><div class="tl-head"><b>${esc(label)}</b> <span class="small muted">${evs.length} casts${zoom ? ` in the first ${secs(len)}` : ''} · ${inView.length} pauses of 2.5 s+ · ${secs(inView.reduce((a, g) => a + Math.min(g.to, len) - g.from, 0))} without casting${ownLen < len ? ` · kill at ${secs(ownLen)}` : ''}</span></div>
+      <div class="tl-row"><span class="tl-name muted small">Pauses</span><div class="tl-lane gaps">${grid}${inView.map(g => `<span class="tl-gap" style="left:${pos(g.from)};width:${((Math.min(g.to, len) - g.from) / len * 100).toFixed(3)}%" title="No casts ${secs(g.from)}–${secs(g.to)} (${(g.len / 1000).toFixed(1)}s)"></span>`).join('')}${over}</div></div>
+      ${castsLane}
+      ${cds.map(([id, ts]) => { const ab = nameOf(s, id); const shown = ts.filter(t => t <= len);
+        return `<div class="tl-row"><span class="tl-name">${ab.icon ? abilityIcon(ab) : ''} ${esc(ab.name)} <span class="muted small">×${ts.length} · first ${secs(ts[0])}</span></span><div class="tl-lane">${grid}${shown.map(t =>
+          `<span class="tl-mark" style="left:${pos(t)}" title="${esc(ab.name)} at ${secs(t)}"></span>`).join('')}${over}</div></div>`; }).join('')}
     </div>`;
   };
-  return `<div class="card"><h3>Cooldowns &amp; downtime</h3>
-    <p class="small muted" style="margin-top:2px">Each mark is a cast. Red bars are 2.5 seconds or more without casting anything. Both fights are stretched to the full width.</p>
-    ${lane(me, (fight.endTime - fight.startTime), 'You')}
-    ${best ? lane(best, best.dur * 1000, `#${best.rk.rank} ${best.rk.name}`) : ''}
-  </div>`;
+  // Åbning: de første casts side om side
+  const N = 12;
+  const first = s => s.events.slice(0, N).map(e => ({ t: e.timestamp, ab: nameOf(s, e.abilityGameID), id: e.abilityGameID }));
+  const a = first(me), b = other ? first(other) : [];
+  const cell = x => (x ? `<span class="op">${x.ab.icon ? abilityIcon(x.ab) : ''}<span>${esc(x.ab.name)}</span><span class="muted small">${secs(x.t)}</span></span>` : '<span class="muted">–</span>');
+  const opener = `<h4 style="margin-top:18px">Opener – first ${N} casts</h4>
+    ${other && a.length >= 6 && b.length >= 6 ? `<p class="small muted" style="margin-top:0">Your 6th cast came at <b>${secs(a[5].t)}</b>, theirs at <b>${secs(b[5].t)}</b>` + (a.length >= N && b.length >= N ? `; your ${N}th at <b>${secs(a[N - 1].t)}</b>, theirs at <b>${secs(b[N - 1].t)}</b>.` : '.') + ' Rows where you did something different are marked.</p>' : ''}
+    <div class="table-wrap"><table class="cmp opener"><thead><tr><th class="num">#</th><th>You</th>${other ? `<th>${esc(other.rk ? `#${other.rk.rank} ${other.rk.name}` : 'Them')}</th>` : ''}</tr></thead><tbody>
+    ${Array.from({ length: Math.max(a.length, b.length) }, (_, i) => `<tr class="${other && a[i] && b[i] && a[i].ab.name !== b[i].ab.name ? 'diff' : ''}"><td class="num muted">${i + 1}</td><td>${cell(a[i])}</td>${other ? `<td>${cell(b[i])}</td>` : ''}</tr>`).join('')}
+    </tbody></table></div>`;
+  const zooms = [[20, 'First 20 s'], [60, 'First 60 s'], [0, 'Whole fight']];
+  return `<div class="row"><h3>Cooldowns, downtime &amp; opener</h3><span class="spacer"></span>
+      <div class="seg-mini">${zooms.map(([z, l]) => `<button class="${z === zoom ? 'on' : ''}" data-tlzoom="${z}">${l}</button>`).join('')}</div>
+      ${others.length > 1 ? `<select data-change="tlwho" aria-label="Compare with">${others.map((o, i) => `<option value="${i}" ${i === who ? 'selected' : ''}>vs #${o.rk.rank} ${esc(o.rk.name)}</option>`).join('')}</select>` : ''}</div>
+    <p class="small muted" style="margin:2px 0 4px">Real time, same scale for both, so you can compare pace directly. Each mark is a cast – hover for the time. Red = 2.5 s or more doing nothing (channels like Mind Flay and the global cooldown count as busy).${zoom ? ' “Every cast” shows your rotation in order.' : ' Zoom in to see every cast.'}</p>
+    ${axis}${lane(me, myLen, 'You')}${other ? lane(other, otherLen, `#${other.rk.rank} ${other.rk.name}`) : ''}${opener}`;
 }
 
 // ---------- Raid-strats: hele raidet mod de hurtigste guilds på samme boss ----------
