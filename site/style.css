@@ -294,3 +294,4 @@ details summary { cursor: pointer; padding: 6px 0; }
 .notes li { margin: 5px 0; }
 .split { display: inline-block; width: 70px; height: 7px; border-radius: 4px; background: var(--info-bg); vertical-align: middle; overflow: hidden; }
 .split i { display: block; height: 100%; background: var(--warn); }
+h2.section { font-size: 17px; margin: 22px 0 10px; }

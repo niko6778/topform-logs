@@ -124,9 +124,9 @@ function viewHome() {
       <form class="big-search"><input type="text" class="search" placeholder="Character name" aria-label="Character name" autocomplete="off"><div class="hits" hidden></div></form>
       ${mine ? `<p>Last time: <a href="${link({ p: mine.name })}">${esc(mine.name)}</a></p>` : ''}
     </div>
-    ${IDX.reports.length ? `<div class="teams">${TEAMS.map(t => `<div class="card"><div class="row"><h3>${esc(t.name)}</h3><span class="muted small">${/^\d/.test(t.name) ? '' : t.cap + '-man · '}${t.reps.length} raid${t.reps.length > 1 ? 's' : ''} · ${t.roster.size} raiders${t.parent ? ` · mostly from ${esc(t.parent)}` : ''}${t.leaders.length ? ` · raid leaders: ${t.leaders.map(n => PLAYERS.has(n) ? `<a href="${link({ p: n })}">${esc(n)}</a>` : esc(n)).join(', ')}` : ''}</span></div>
+    ${IDX.reports.length ? teamSections(t => `<div class="card"><div class="row"><h3>${esc(t.name)}</h3><span class="muted small">${/^\d/.test(t.name) ? '' : t.cap + '-man · '}${t.reps.length} raid${t.reps.length > 1 ? 's' : ''} · ${t.roster.size} raiders${t.parent ? ` · mostly from ${esc(t.parent)}` : ''}${t.leaders.length ? ` · raid leaders: ${t.leaders.map(n => PLAYERS.has(n) ? `<a href="${link({ p: n })}">${esc(n)}</a>` : esc(n)).join(', ')}` : ''}</span></div>
         ${t.reps.slice(0, 8).map(raidLine).join('')}
-        ${t.reps.length > 8 ? `<details><summary class="small muted">Older raids (${t.reps.length - 8})</summary>${t.reps.slice(8).map(raidLine).join('')}</details>` : ''}</div>`).join('')}</div>`
+        ${t.reps.length > 8 ? `<details><summary class="small muted">Older raids (${t.reps.length - 8})</summary>${t.reps.slice(8).map(raidLine).join('')}</details>` : ''}</div>`)
       : `<div class="card"><p class="empty">No raids here yet. They show up within an hour or two of the log being posted in #logs on Discord.</p></div>`}
     ${IDX.updated ? `<p class="small muted" style="text-align:center">Last updated ${new Date(IDX.updated).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}</p>` : ''}`;
 }
@@ -309,4 +309,12 @@ async function fillRaidCompare(rep, bossId, my) {
   const [fight, file] = await Promise.all([getJson(`fights/${rep.code}-${f.id}.json`).catch(() => null), getJson(`raids/${f.enc}-${f.size || 0}-${f.diff || 0}.json`).catch(() => null)]);
   if (my !== seq) return;
   box.innerHTML = raidCompareCard(fight && fight.raid, rep, f, file);
+}
+
+// Forsiden: guildens hold først (40-man, Team A/B og deres 10-mands hold), pugs og andre raids for sig
+const guildTeam = t => !!(t.cfg || t.parent || t.cap === 40);
+function teamSections(card) {
+  const guild = TEAMS.filter(guildTeam), other = TEAMS.filter(t => !guildTeam(t));
+  return (guild.length ? `<h2 class="section">Guild teams</h2><div class="teams">${guild.map(card).join('')}</div>` : '')
+    + (other.length ? `<h2 class="section">Pugs &amp; other raids</h2><p class="small muted" style="margin-top:-6px">Raids where most players are not on one of the guild teams.</p><div class="teams">${other.map(card).join('')}</div>` : '');
 }
