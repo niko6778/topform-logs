@@ -32,7 +32,8 @@ function abilityStats(e) {
     id: e.guid, name: e.name, icon: e.abilityIcon || e.icon, type: e.type,
     total, overheal, uses, landed, hits, ticks, crits, misses, missBy,
     critPct: landed ? crits / landed : 0,
-    missPct: (landed + misses) ? misses / (hits + misses || landed + misses) : 0,
+    // Forsøg = casts, eller hits + misses for ting uden casts (melee). Evner uden skade (Sunder, Taunt) bliver ellers 100 %.
+    missPct: misses ? misses / Math.max(uses, hits + misses, 1) : 0,
     avgNormal, avgCrit, avgAll,
     perCast: uses ? total / uses : 0,
     glancing, crushing, partialResist, blocked,
