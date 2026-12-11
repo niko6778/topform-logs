@@ -388,3 +388,9 @@ nav.tabs a.on { color: var(--text); background: var(--info-bg); box-shadow: inse
 }
 .brand img.logo { border-radius: 7px; }
 .hero-logo { border-radius: 22px; }
+/* Boss-debuffs: forklaring ved hover */
+.duty { position: relative; cursor: help; }
+.duty .info { display: inline-grid; place-items: center; width: 14px; height: 14px; border-radius: 50%; border: 1px solid var(--line-2); font-size: 9.5px; color: var(--muted); font-style: italic; vertical-align: 1px; }
+.duty .tip { display: none; position: absolute; left: 0; top: 100%; z-index: 20; width: 300px; margin-top: 6px; padding: 8px 10px; border-radius: 8px; background: var(--card); border: 1px solid var(--line-2); box-shadow: 0 8px 24px rgba(0,0,0,.4); font-size: 12px; font-weight: 400; color: var(--text); white-space: normal; }
+.duty:hover .tip, .duty:focus .tip { display: block; }
+table.duties { overflow: visible; }

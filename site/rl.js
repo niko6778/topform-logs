@@ -33,9 +33,39 @@ const RL_CONSUMES = [
   ['Food', /well fed|nourished|food/i, 0.5],
 ];
 const RL_BUFFS = [['Intellect', /arcane (intellect|brilliance)/i, 'Mage'], ['Mark of the Wild', /(mark|gift) of the wild/i, 'Druid'], ['Fortitude', /fortitude/i, 'Priest'], ['Blessing', /blessing of/i, 'Paladin'], ['Spirit', /divine spirit|prayer of spirit/i, 'Priest']];
-// Boss-debuffs raidet bør holde oppe, og hvilken class der lægger dem
-const RL_DUTIES = [['Sunder Armor', /sunder armor/i, 'Warrior'],
-  ['Faerie Fire', /faerie fire/i, 'Druid'], ["Hunter's Mark", /hunter's mark/i, 'Hunter'], ['Demoralizing Shout/Roar', /demoralizing/i, 'Warrior'], ['Thunder Clap', /thunder clap/i, 'Warrior'], ['Judgement', /judgement of/i, 'Paladin'], ['Shadow Weaving', /shadow weaving/i, 'Priest'], ["Winter's Chill / Scorch", /winter's chill|scorch/i, 'Mage']];
+// Boss-debuffs raidet bør holde oppe: hvem der kan lægge dem, hvor længe de varer, mål for oppetid og hvad de gør
+const RL_DUTIES = [
+  { name: 'Sunder Armor', re: /sunder armor/i, cls: 'Warrior', dur: 30, target: 0.9, what: 'Lowers the boss\'s armor (5 stacks), so all physical damage – melee, hunters, pets – hits harder. Usually the tank keeps it up.' },
+  { name: 'Faerie Fire', re: /faerie fire/i, cls: 'Druid', dur: 40, target: 0.9, what: 'Lowers the boss\'s armor, so all physical damage hits harder. Stacks with Sunder Armor. One druid is enough.' },
+  { name: "Hunter's Mark", re: /hunter's mark/i, cls: 'Hunter', dur: 120, target: 0.9, what: 'Raises ranged attack power against the boss for every hunter (and attack power for melee if improved). One hunter is enough.' },
+  { name: 'Demoralizing Shout/Roar', re: /demoralizing (shout|roar)/i, cls: ['Warrior', 'Druid'], dur: 30, target: 0.8, what: 'Lowers the boss\'s attack power, so the tank takes less damage. Mostly a tank job on bosses that hit in melee.' },
+  { name: 'Thunder Clap', re: /thunder clap/i, cls: 'Warrior', dur: 30, target: 0.6, what: 'Slows the boss\'s attack speed, so the tank takes less damage. Only matters on bosses that melee the tank.' },
+  { name: 'Judgement', re: /^judgement( of .*)?$/i, cls: 'Paladin', dur: 10, target: 0.6, what: 'Judgement of Wisdom/Light on the boss: attacks on it give mana or health back to the raid. One paladin keeps it up.' },
+  { name: 'Shadow Weaving', re: /shadow weaving/i, passive: true, cls: 'Priest', spec: 'Shadow', dur: 15, target: 0.9, what: 'From a Shadow priest\'s spells: the boss takes more shadow damage (shadow priests and warlocks). Only with a Shadow priest.' },
+  { name: "Winter's Chill", re: /winter's chill/i, passive: true, cls: 'Mage', spec: 'Frost', dur: 15, target: 0.9, what: 'From a Frost mage\'s talent: more critical strikes with frost spells against the boss. Only with a Frost mage.' },
+  { name: 'Fire Vulnerability (Scorch)', re: /fire vulnerability|^scorch$/i, cls: 'Mage', spec: 'Fire', dur: 30, target: 0.9, what: 'Improved Scorch from a Fire mage: the boss takes more fire damage. Only with a Fire mage.' },
+];
+const dutyFits = (x, p) => (Array.isArray(x.cls) ? x.cls.includes(p.cls) : p.cls === x.cls) && (!x.spec || p.spec === x.spec);
+// Oppetid: målt (debuff-tabellen) eller anslået ud fra hvornår den blev castet og hvor længe den varer
+function dutyUptime(x, ps, lenMs) {
+  const measured = ps.filter(([, p]) => p.s.debuffs);
+  if (measured.length) {
+    let up = 0; const who = [];
+    for (const [n, p] of measured) { const d = p.s.debuffs.filter(a => x.re.test(a.name)).reduce((a, b) => Math.max(a, b.uptime), 0); if (d > 0) { who.push(n); up = Math.max(up, d); } }
+    return { up, who, measured: true };
+  }
+  const spans = [], who = [];
+  for (const [n, p] of ps) {
+    const names = new Map((p.s.casts || []).map(c => [c.id, c.name]));
+    const ts = (p.s.ev || []).filter(([, id]) => x.re.test(names.get(id) || '')).map(([t]) => t);
+    if (ts.length) who.push(n);
+    for (const t of ts) spans.push([t, Math.min(lenMs, t + x.dur * 1000)]);
+  }
+  spans.sort((a, b) => a[0] - b[0]);
+  let cov = 0, end = 0;
+  for (const [s, e] of spans) { if (e > end) { cov += e - Math.max(s, end); end = e; } }
+  return { up: lenMs ? cov / lenMs : 0, who, measured: false };
+}
 
 async function viewRL(h) {
   rlInit();
@@ -100,10 +130,10 @@ function rlSummary(fights) {
     [count(r => r.pots === 0), 'who used no potion on any boss'],
     [count(r => r.deaths > 0), 'who died at least once on a kill'],
   ].filter(([k]) => k > 0).sort((a, b) => b[0] - a[0]);
-  const missingDuties = rlDutyStatus(fights).filter(x => x.status === 'missing');
+  const missingDuties = rlDutyStatus(fights).filter(x => x.status === 'missing' || x.status === 'bad');
   return `<div class="card"><h3>Biggest wins for the raid</h3>${how('exact', `From ${fights.length} boss kill${fights.length > 1 ? 's' : ''} in this raid. Consumables count when they were up for at least half the fight. Enchants count only on slots where most of the raid has one.`)}
     <ul class="notes">${pts.map(([k, t]) => `<li><b>${k} of ${n}</b> ${t}</li>`).join('')}
-    ${missingDuties.length ? `<li><b>Boss debuffs nobody kept up:</b> ${[...new Set(missingDuties.map(x => x.name))].map(esc).join(', ')} – see below which bosses.</li>` : ''}
+    ${missingDuties.length ? `<li><b>Boss debuffs too low or missing:</b> ${[...new Set(missingDuties.map(x => x.name))].map(n => { const xs = missingDuties.filter(y => y.name === n); return `${esc(n)} (${xs.some(y => y.who.length) ? 'about ' + pct(mean(xs.map(y => y.up)), 0) : 'nobody'}, aim ${pct(xs[0].x.target, 0)}+)`; }).join(', ')} – see below which bosses.</li>` : ''}
     ${!pts.length && !missingDuties.length ? '<li class="ok-txt">Nothing big to fix – consumables, enchants and boss debuffs look good.</li>' : ''}</ul></div>`;
 }
 
@@ -119,20 +149,17 @@ function rlPlayers(fights) {
       ${cell(!r.deaths, r.deaths)}<td class="num ${r.act != null && r.act < 0.85 ? 'bad-txt' : ''}">${pct(r.act, 0)}</td></tr>`).join('')}</tbody></table></div>`;
 }
 
-// Boss-debuffs: holdt nogen dem oppe, når der var en af den class med?
+// Boss-debuffs: hvor længe var de oppe, når der var en der kunne lægge dem?
 function rlDutyStatus(fights) {
   const out = [];
   for (const { f, d } of fights) {
-    const ps = Object.entries(d.players);
-    for (const [name, re, cls] of RL_DUTIES) {
-      const has = ps.filter(([, p]) => p.cls === cls);
-      if (!has.length) continue;
-      const withDeb = ps.filter(([, p]) => p.s.debuffs);
-      let up = null; const who = [];
-      if (withDeb.length) {
-        for (const [n, p] of withDeb) { const x = (p.s.debuffs || []).filter(a => re.test(a.name)).reduce((a, b) => Math.max(a, b.uptime), 0); if (x > 0) { who.push(n); up = Math.max(up || 0, x); } }
-      } else for (const [n, p] of ps) if ((p.s.casts || []).some(c => re.test(c.name))) who.push(n);
-      out.push({ boss: f.name, name, cls, up, who, status: who.length ? (up != null && up < 0.5 ? 'low' : 'ok') : 'missing' });
+    const ps = Object.entries(d.players), lenMs = f.endTime - f.startTime;
+    for (const x of RL_DUTIES) {
+      const can = ps.filter(([, p]) => dutyFits(x, p));
+      if (!can.length) continue; // ingen i raidet kan lægge den
+      const u = dutyUptime(x, ps, lenMs);
+      if (x.passive && !u.measured) { out.push({ boss: f.name, x, name: x.name, ...u, can: can.map(([n]) => n), status: 'unknown' }); continue; } // talent, castes ikke
+      out.push({ boss: f.name, x, name: x.name, ...u, can: can.map(([n]) => n), status: !u.who.length ? 'missing' : u.up >= x.target ? 'ok' : u.up >= x.target * 0.7 ? 'low' : 'bad' });
     }
   }
   return out;
@@ -140,12 +167,13 @@ function rlDutyStatus(fights) {
 function rlDuties(fights) {
   const st = rlDutyStatus(fights);
   if (!st.length) return '';
-  const names = [...new Set(st.map(x => x.name))], bosses = [...new Set(st.map(x => x.boss))];
-  const exact = fights.some(({ d }) => Object.values(d.players).some(p => p.s.debuffs));
-  return `<div class="card table-wrap"><h3>Boss debuffs</h3>${how(exact ? 'est' : 'guess', exact ? 'Uptime of debuffs your raid put on enemies (across all enemies). Only shown when someone of that class was in the raid. Not every debuff is wanted on every boss – e.g. one curse per warlock.' : 'Uptime is collected from the next raids on. For now: did anyone cast it at all. Not every debuff is wanted on every boss – e.g. one curse per warlock.')}
-    <table class="cmp"><thead><tr><th>Debuff</th>${bosses.map(b => `<th>${esc(b)}</th>`).join('')}</tr></thead><tbody>
-    ${names.map(nm => `<tr><td><b>${esc(nm)}</b> <span class="muted small">${esc(st.find(x => x.name === nm).cls)}</span></td>${bosses.map(b => { const x = st.find(y => y.name === nm && y.boss === b);
-      return !x ? '<td class="muted">–</td>' : `<td class="${x.status === 'missing' ? 'bad-txt' : x.status === 'low' ? 'warn-txt' : 'ok-txt'}" title="${esc(x.who.join(', '))}">${x.status === 'missing' ? 'nobody' : x.up != null ? pct(x.up, 0) : '✓ ' + x.who.length}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>`;
+  const duties = RL_DUTIES.filter(x => st.some(s => s.x === x)), bosses = [...new Set(st.map(s => s.boss))];
+  const measured = st.some(s => s.measured);
+  const cell = s => !s ? '<td class="muted">–</td>' : s.status === 'unknown' ? `<td class="num muted small" title="Comes from a talent, not a cast, so it can't be estimated – measured uptime is collected from the next raids on">measured soon</td>` : `<td class="${s.status === 'ok' ? 'ok-txt' : s.status === 'low' ? 'warn-txt' : 'bad-txt'}" title="${esc(s.who.length ? 'Applied by ' + s.who.join(', ') : 'Could be applied by ' + s.can.join(', '))}">${s.who.length ? `<b>${pct(s.up, 0)}</b>` : 'nobody'}</td>`;
+  return `<div class="card table-wrap"><h3>Boss debuffs</h3>${how(measured ? 'exact' : 'est', measured ? 'Measured uptime on enemies from Warcraft Logs.' : 'Uptime is estimated from when it was cast and how long it lasts (measured uptime is collected from the next raids on). Only debuffs someone in the raid can apply are shown – e.g. Shadow Weaving only with a Shadow priest.')}
+    <table class="cmp duties"><thead><tr><th>Debuff</th><th class="num">Aim for</th>${bosses.map(b => `<th class="num">${esc(b)}</th>`).join('')}</tr></thead><tbody>
+    ${duties.map(x => `<tr><td><span class="duty" tabindex="0"><b>${esc(x.name)}</b> <span class="muted small">${esc([].concat(x.cls).join('/'))}${x.spec ? ' (' + esc(x.spec) + ')' : ''}</span> <span class="info">i</span><span class="tip">${esc(x.what)}</span></span></td><td class="num muted">${pct(x.target, 0)}+</td>${bosses.map(b => cell(st.find(s => s.x === x && s.boss === b))).join('')}</tr>`).join('')}</tbody></table>
+    <p class="small muted" style="margin:6px 0 0">Green = at or above the aim, yellow = close, red = too low or nobody. Hover a name for what it does and who applied it. A debuff can be lower on purpose (e.g. Thunder Clap on a boss that doesn't melee).</p></div>`;
 }
 
 // Raid-buffs: hvor mange havde dem
