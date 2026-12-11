@@ -52,6 +52,13 @@ function tableAbilities(table) {
   return list.filter(a => a.total > 0 || a.uses > 0 || a.misses > 0);
 }
 
+// Talentpoint pr. træ (fx 21/30/0). WCL giver dem som [{id|guid: point}, …] for de tre træer.
+function talentSplit(t) {
+  if (!Array.isArray(t) || !t.length) return null;
+  const n = t.map(x => (typeof x === "number" ? x : x && (x.id ?? x.guid ?? x.points ?? x.rank)));
+  return n.length === 3 && n.every(v => Number.isFinite(v) && v >= 0 && v <= 61) && n.some(v => v > 0) ? n : null;
+}
+
 // Samlet billede af én spillers fight.
 // pf: { main, casts, buffs (targetID = buffs PÅ spilleren), taken?, allEntry (fra den fælles tabel: activeTime + gear), deaths (antal), events? }
 function summarize(pf, fight) {
@@ -82,6 +89,7 @@ function summarize(pf, fight) {
     crushPct: meleeLanded ? meleeTaken.reduce((a, b) => a + b.crushing, 0) / meleeLanded : 0,
     deaths: pf.deaths || 0,
     gear: gearInfo(all.gear || []),
+    tal: talentSplit(all.talents || pf.talents),
   };
   if (pf.events) s.ev = pf.events.filter(e => e.type === 'cast').map(e => [e.timestamp - fight.startTime, e.abilityGameID]);
   return s;
@@ -446,4 +454,4 @@ function matchRoster(entries, chars) {
 }
 
 // GitHub-jobbet (tools/fetch.mjs) bruger de samme udregninger
-if (typeof module !== 'undefined') module.exports = { summarize, gearInfo, tableAbilities, matchRoster, looseName };
+if (typeof module !== 'undefined') module.exports = { summarize, gearInfo, tableAbilities, matchRoster, looseName, talentSplit };

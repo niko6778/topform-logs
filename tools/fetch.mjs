@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-const { summarize, matchRoster, looseName } = createRequire(import.meta.url)('../site/calc.js');
+const { summarize, matchRoster, looseName, talentSplit } = createRequire(import.meta.url)('../site/calc.js');
 
 const OUT = process.argv[2] || 'data';
 const { WCL_ID, WCL_SECRET, LOGS_URL } = process.env;
@@ -339,7 +339,18 @@ async function updateRaidTops(fight) {
 async function updateFight(rep, fight) {
   const file = `fights/${rep.code}-${fight.id}.json`;
   const cur = read(file, { players: {} });
-  if (cur.done && cur.v === 2 && (cur.raid || rep.pug)) return cur;
+  if (cur.done && cur.v === 2 && (cur.raid || rep.pug)) {
+    // Ældre filer mangler talentpoint: hent dem én gang (playerDetails, ca. 1 point)
+    if (!cur.talTry && Object.values(cur.players).some(p => !p.s.tal)) {
+      cur.talTry = 1;
+      await attempt(`talents on ${fight.name}`, async () => {
+        const pd = (await gql(`query($c:String) { reportData { report(code:$c) { pd: playerDetails(fightIDs:[${fight.id}], startTime:${fight.startTime}, endTime:${fight.endTime}, includeCombatantInfo:true) } } }`, { c: rep.code }, 2)).reportData.report.pd;
+        for (const d of detailList(pd)) { const p = cur.players[d.name]; const t = talentSplit(d.combatantInfo && d.combatantInfo.talents); if (p && t) p.s.tal = t; }
+      });
+      write(file, cur);
+    }
+    return cur;
+  }
   if (cur.v !== 2) { cur.players = {}; cur.v = 2; delete cur.done; }
   const f = `fightIDs:[${fight.id}], startTime:${fight.startTime}, endTime:${fight.endTime}`;
   const sh = (await gql(`query($c:String) { reportData { report(code:$c) {
@@ -361,6 +372,7 @@ async function updateFight(rep, fight) {
         if (!got[i]) return;
         const s = summarize({ ...got[i], deaths: deaths.filter(e => e.id === d.id || e.name === d.name).length }, fight);
         s.stats = statsOf(d);
+        if (!s.tal) s.tal = talentSplit(d.combatantInfo && d.combatantInfo.talents);
         s.pots = d.potionUse || 0; s.hs = d.healthstoneUse || 0;
         cur.players[d.name] = { id: d.id, cls: d.type, spec: specOf(d), role: d.role, icon: d.icon, s };
         const ch = rep.chars[d.name] = rep.chars[d.name] || { cls: d.type, k: {} };

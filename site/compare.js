@@ -175,7 +175,7 @@ function viewPlayer(rep, A) {
         <td><a href="https://www.warcraftlogs.com/reports/${esc(t.code)}#fight=${t.fight.id}&source=${t.actor.id}" target="_blank" rel="noopener">log ↗</a></td></tr>`).join('')}</tbody></table>
       ${groups[other].length ? `<p class="small" style="margin:10px 0 0"><a href="#" data-group="${other}">Compare with ${label[other].toLowerCase()} instead →</a></p>` : ''}</div>`;
 
-  return header + diffCard + coachCard + curveCard(me, tops, unit, label[group].toLowerCase()) + gearCard(me, tops, label[group].toLowerCase()) + abilTable + aurasCard + castsCard + timelineCard(me, tops, fight) + whoCard;
+  return header + diffCard + coachCard + curveCard(me, tops, unit, label[group].toLowerCase()) + gearCard(me, tops, label[group].toLowerCase()) + trinketTalentCard({ ...me, cls }, tops, unit, label[group].toLowerCase()) + abilTable + aurasCard + castsCard + timelineCard(me, tops, fight) + whoCard;
 }
 
 // Når der ingen at sammenligne med er: vis bare spillerens egne tal
@@ -226,6 +226,81 @@ function gearCard(me, tops, who) {
       ${tops.length ? `<td>${r.ench.value ? `${esc(r.ench.value)} <span class="muted small">${r.ench.count}/${r.n}</span>` : '<span class="muted">none</span>'}${r.temp.value ? `<div class="small muted">${esc(r.temp.value)} ${r.temp.count}/${r.n}</div>` : ''}</td>
       <td class="num">${fmt1(r.topIl)} ${r.mine && r.topIl ? delta(r.mine.il, r.topIl, { f: fmt1 }) : ''}</td>` : ''}
       <td>${r.todo ? `<span class="pill bad">${esc(r.todo)}</span>` : r.hint ? `<span class="pill">${esc(r.hint)}</span>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
+}
+
+// ---------- Trinkets & talents ----------
+const TREES = { Warrior: ['Arms', 'Fury', 'Protection'], Paladin: ['Holy', 'Protection', 'Retribution'], Hunter: ['Beast Mastery', 'Marksmanship', 'Survival'],
+  Rogue: ['Assassination', 'Combat', 'Subtlety'], Priest: ['Discipline', 'Holy', 'Shadow'], Shaman: ['Elemental', 'Enhancement', 'Restoration'],
+  Mage: ['Arcane', 'Fire', 'Frost'], Warlock: ['Affliction', 'Demonology', 'Destruction'], Druid: ['Balance', 'Feral', 'Restoration'] };
+const AUTO_RE = /^(melee|auto shot|shoot|wand)$/i;
+// Alt hvad en spiller "har" i loggen: spells castet, buffs på sig, skade/healing fra noget
+function featuresOf(s) {
+  const m = new Map();
+  const get = (name, icon) => m.get(name) || m.set(name, { name, icon, casts: 0, up: 0, perSec: 0 }).get(name);
+  for (const c of s.casts || []) get(c.name, c.icon).casts += c.count;
+  for (const a of s.auras || []) { const x = get(a.name, a.icon); x.up = Math.max(x.up, a.uptime); }
+  for (const a of s.abil || []) if (!String(a.key || '').startsWith('pet:')) get(a.name, a.icon).perSec += a.total / s.dur;
+  for (const k of [...m.keys()]) if (AUTO_RE.test(k)) m.delete(k);
+  return m;
+}
+const featText = (f, unit) => [f.perSec >= 1 ? `${fmt(f.perSec)} ${unit}` : '', f.casts ? `${f.casts}× used` : '', f.up >= 0.01 ? `${pct(f.up, 0)} uptime` : ''].filter(Boolean).join(' · ');
+const trinketsOf = s => ((s.gear && s.gear.items) || []).filter(g => g.slot === 12 || g.slot === 13);
+
+function trinketTalentCard(me, tops, unit, who) {
+  if (!tops.length) return '';
+  const everyone = [me, ...tops];
+  const feats = everyone.map(featuresOf);
+  // --- Trinkets: hvem bruger hvad, og hvad gør den i loggen ---
+  const tk = new Map();
+  everyone.forEach((s, pi) => trinketsOf(s).forEach(g => { const x = tk.get(g.id) || tk.set(g.id, { ...g, who: [] }).get(g.id); if (!x.who.includes(pi)) x.who.push(pi); }));
+  const claimed = new Set();
+  const effects = t => {
+    // Navne som alle med trinket'en har og ingen uden den har; ord fra trinket-navnet tæller først
+    const holders = t.who, others = everyone.map((_, i) => i).filter(i => !holders.includes(i));
+    if (!others.length) return [];
+    const words = new Set(t.name.toLowerCase().split(/\W+/).filter(w => w.length > 3));
+    const cands = [...feats[holders[0]].keys()].filter(n => !isConsume(n) && holders.every(i => feats[i].has(n)) && others.every(i => !feats[i].has(n)));
+    const score = n => (n.toLowerCase().split(/\W+/).some(w => words.has(w)) ? 10 : 0) + (holders.length > 1 ? 2 : 0);
+    const best = cands.sort((a, b) => score(b) - score(a)).filter(n => holders.length > 1 || score(n) >= 10).slice(0, 2);
+    best.forEach(n => claimed.add(n));
+    return best.map(n => { const xs = holders.map(i => feats[i].get(n));
+      return { name: n, icon: xs[0].icon, perSec: mean(xs.map(x => x.perSec)), casts: Math.round(mean(xs.map(x => x.casts))), up: mean(xs.map(x => x.up)) }; });
+  };
+  const rows = [...tk.values()].map(t => ({ ...t, mine: t.who.includes(0), n: t.who.filter(i => i > 0).length, fx: effects(t) }))
+    .sort((a, b) => b.n - a.n || (b.mine - a.mine) || b.il - a.il);
+  const myT = rows.filter(r => r.mine), popular = rows.filter(r => !r.mine && r.n >= 2);
+  const fxVal = r => r.fx.reduce((a, f) => a + f.perSec, 0);
+  const tips = [];
+  if (myT.length && popular.length) tips.push(`They mostly use <b>${popular.slice(0, 2).map(r => esc(r.name)).join('</b> and <b>')}</b> (${popular.slice(0, 2).map(r => `${r.n} of ${tops.length}`).join(', ')}) – you don't.`);
+  const myVal = myT.reduce((a, r) => a + fxVal(r), 0), bestPop = popular.find(r => fxVal(r) > 0);
+  if (bestPop && fxVal(bestPop) > myVal + 5) tips.push(`<b>${esc(bestPop.name)}</b> did about <b>${fmt(fxVal(bestPop))} ${unit}</b> by itself on this boss${myVal ? `; your trinkets about ${fmt(myVal)}` : ''}.`);
+  if (myT.length && !popular.length) tips.push('<span class="ok-txt">Your trinkets match what they use.</span>');
+  const tRow = r => `<tr class="${r.mine ? 'mine' : ''}"><td class="spell">${abilityIcon(r)}<div><b style="color:${QUALITY[r.q] || 'inherit'}">${esc(r.name || 'item ' + r.id)}</b><span class="small muted">item level ${r.il || '–'}</span></div></td>
+    <td>${r.mine ? '<span class="pill">you</span> ' : ''}${r.n ? `${r.n} of ${tops.length}` : '<span class="muted">none of them</span>'}</td>
+    <td>${r.fx.length ? r.fx.map(f => `<div class="fx">${abilityIcon(f)} ${esc(f.name)} <span class="muted small">${featText(f, unit)}</span></div>`).join('') : '<span class="muted small">passive stats, or not visible in the log</span>'}</td></tr>`;
+  // --- Talents: point pr. træ, og spells/buffs der afslører talents ---
+  const trees = TREES[me.cls] || null;
+  const withTal = tops.filter(t => t.tal);
+  const split = t => t.map((v, i) => `<span title="${esc(trees ? trees[i] : '')}">${v}</span>`).join('/');
+  const commonSplit = withTal.length ? Object.entries(withTal.reduce((a, t) => ((a[t.tal.join('/')] = (a[t.tal.join('/')] || 0) + 1), a), {})).sort((a, b) => b[1] - a[1])[0] : null;
+  const talLine = me.tal || withTal.length ? `<p>Talent points${trees ? ` (${trees.join(' / ')})` : ''}: you <b>${me.tal ? split(me.tal) : '–'}</b>${commonSplit ? `, most of them <b>${commonSplit[0]}</b> (${commonSplit[1]} of ${withTal.length})` : ''}.${me.tal && commonSplit && me.tal.join('/') !== commonSplit[0] ? ' <span class="bad-txt">Different build.</span>' : ''}</p>` : '';
+  const need = Math.max(2, Math.ceil(tops.length * 0.6));
+  const theyHave = [...new Set(feats.slice(1).flatMap(f => [...f.keys()]))]
+    .filter(n => !claimed.has(n) && !isConsume(n) && !feats[0].has(n))
+    .map(n => { const xs = feats.slice(1).filter(f => f.has(n)).map(f => f.get(n)); return { name: n, icon: xs[0].icon, k: xs.length, casts: Math.round(mean(xs.map(x => x.casts))), up: mean(xs.map(x => x.up)), perSec: mean(xs.map(x => x.perSec)) }; })
+    .filter(x => x.k >= need).sort((a, b) => b.k - a.k || b.perSec - a.perSec).slice(0, 8);
+  const onlyMe = [...feats[0].values()].filter(f => !claimed.has(f.name) && !isConsume(f.name) && feats.slice(1).every(o => !o.has(f.name)) && (f.casts >= 2 || f.perSec >= 5 || f.up >= 0.1)).slice(0, 6);
+  const hint = x => `<li>${abilityIcon(x)} <b>${esc(x.name)}</b> <span class="muted small">${x.k ? `${x.k} of ${tops.length} · ` : ''}${featText(x, unit)}</span></li>`;
+  return `<div class="card"><h3>Trinkets &amp; talents</h3>
+    <p class="small muted" style="margin:2px 0 10px">What you and ${who} wear on <b>this boss</b>. Trinket picks often change per boss (beasts, bleeds, undead, AoE …), so check each boss. “In the log” is what the trinket did here, found by matching who wears it.</p>
+    ${tips.length ? `<ul class="notes">${tips.map(t => `<li>${t}</li>`).join('')}</ul>` : ''}
+    <div class="table-wrap"><table class="cmp spells trinkets"><thead><tr><th>Trinket</th><th>Worn by</th><th>In the log</th></tr></thead><tbody>${rows.map(tRow).join('')}</tbody></table></div>
+    <h4 style="margin-top:16px">Talents</h4>
+    ${talLine}
+    ${theyHave.length ? `<p class="small" style="margin-bottom:4px"><b>They use this, you never do</b> <span class="muted">– usually a talent you skipped (like Inner Focus), a racial or an item:</span></p><ul class="hints">${theyHave.map(hint).join('')}</ul>` : '<p class="small ok-txt">No spells or buffs that most of them use and you don\'t – your talents look similar.</p>'}
+    ${onlyMe.length ? `<p class="small" style="margin:10px 0 4px"><b>You use this, none of them do</b> <span class="muted">– a racial, a talent or a spell they skip. Is it worth the global cooldown?</span></p><ul class="hints">${onlyMe.map(hint).join('')}</ul>` : ''}
+    ${!me.tal && !withTal.length ? '<p class="small muted">Exact talent points per tree are being collected from the logs and will show here after the next updates.</p>' : ''}
+  </div>`;
 }
 
 // ---------- Tidslinje: cooldowns, pauser og åbning, i rigtig tid ----------

@@ -335,3 +335,10 @@ table.opener td { padding: 5px 10px; }
 table.opener .op { display: inline-flex; align-items: center; gap: 8px; }
 table.opener tr.diff td { background: rgba(255, 170, 0, .08); }
 @media (max-width: 800px) { .tl-row { grid-template-columns: 120px 1fr; } }
+/* Trinkets & talents */
+table.trinkets tr.mine td { background: rgba(80, 160, 255, .06); }
+table.trinkets .fx { display: flex; align-items: center; gap: 6px; margin: 2px 0; }
+table.trinkets .fx .ab-icon { width: 18px; height: 18px; }
+ul.hints { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 6px 16px; }
+ul.hints li { display: flex; align-items: center; gap: 8px; }
+ul.hints .ab-icon { width: 20px; height: 20px; flex: none; }
