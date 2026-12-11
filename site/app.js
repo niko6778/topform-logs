@@ -121,7 +121,7 @@ const LIVE = 6 * 3600e3;
 const raidLine = r => `<a class="line" href="${link({ r: r.code })}"><b>${esc(r.zone || r.title)}</b>${Date.now() - r.start < LIVE ? ' <span class="pill info">live</span>' : ''}<span class="muted small">${when(r.start)} · ${r.kills.length} ${r.kills.length === 1 ? 'boss' : 'bosses'}${r.wipes ? `, ${r.wipes} wipes` : ''}</span><span class="spacer"></span><span class="muted small">${r.pug ? 'Topform: ' + esc(Object.keys(r.chars || {}).join(', ')) : esc(r.title)}</span></a>`;
 function viewHome() {
   const mine = PLAYERS.get(localStorage.getItem('topform.me'));
-  return `<div class="hero"><img class="hero-logo" src="logo.svg" alt="Topform" width="112" height="112">
+  return `<div class="hero"><img class="hero-logo" src="logo.png" alt="Topform" width="112" height="112">
       <h1>Topform Raid Lab</h1>
       <p class="muted">Find your character and see how you did on every boss – compared with players at your level and the best in the world.</p>
       <form class="big-search"><input type="text" class="search" placeholder="Character name" aria-label="Character name" autocomplete="off"><div class="hits" hidden></div></form>

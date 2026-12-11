@@ -386,3 +386,5 @@ nav.tabs a.on { color: var(--text); background: var(--info-bg); box-shadow: inse
   nav.tabs { margin-left: 8px; overflow-x: auto; }
   nav.tabs a { padding: 6px 8px; font-size: 12.5px; }
 }
+.brand img.logo { border-radius: 7px; }
+.hero-logo { border-radius: 22px; }
