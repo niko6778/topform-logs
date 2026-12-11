@@ -12,6 +12,7 @@ on:
     branches: [main]
 permissions:
   contents: write
+  actions: write   # så jobbet kan holde sin egen tidsplan i live (se sidste trin)
 concurrency:
   group: update
 jobs:
@@ -65,3 +66,10 @@ jobs:
             sleep "$wait"
           done
           exit $failed
+      - name: Keep the schedule alive
+        # GitHub slår planlagte jobs fra efter 60 dage uden ændringer i repoet. At "slå jobbet til" nulstiller den tæller.
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${GITHUB_REPOSITORY}/actions/workflows/update.yml/enable"
