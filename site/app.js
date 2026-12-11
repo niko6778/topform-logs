@@ -59,14 +59,28 @@ function buildTeams() {
     names.forEach(n => best.roster.add(n));
     best.reps.push(rep); rep.team = best;
   }
-  for (const cap of [40, 20, 10]) {
-    const ts = TEAMS.filter(t => t.cap === cap && !t.cfg);
-    ts.forEach((t, i) => { t.name = `${cap}-man` + (ts.length > 1 ? ' ' + String.fromCharCode(65 + i) : ''); });
+  // Navne: 20-mand får bogstaver (A, B fra teams.json, ellers C, D …). 10-mand får bogstavet fra det 20-mands hold,
+  // de fleste spillere kommer fra, dobbelt (AA, BB), ellers et nyt dobbelt bogstav (CC, DD …). 40-mand hedder bare 40-man.
+  const used = new Set(TEAMS.filter(t => t.cfg).map(t => t.name.replace(/^Team\s+/i, '').charAt(0).toUpperCase()));
+  let li = 0;
+  const nextLetter = () => { let L; do { L = String.fromCharCode(65 + li++); } while (used.has(L)); used.add(L); return L; };
+  const taken = new Set(TEAMS.filter(t => t.cfg).map(t => t.name));
+  const unique = n => { let x = n, i = 2; while (taken.has(x)) x = `${n} ${i++}`; taken.add(x); return x; };
+  const forty = TEAMS.filter(t => t.cap === 40);
+  forty.forEach((t, i) => { t.name = unique('40-man' + (forty.length > 1 ? ' ' + (i + 1) : '')); });
+  for (const t of TEAMS.filter(t => t.cap === 20 && !t.cfg)) t.name = unique('Team ' + nextLetter());
+  const twenty = TEAMS.filter(t => t.cap === 20);
+  for (const t of TEAMS.filter(t => t.cap === 10 && !t.cfg)) {
+    const share = p => [...t.roster].filter(n => p.roster.has(n)).length / Math.max(1, t.roster.size);
+    const parent = twenty.map(p => ({ p, s: share(p) })).sort((a, b) => b.s - a.s)[0];
+    const L = parent && parent.s >= 0.5 ? parent.p.name.replace(/^Team\s+/i, '').charAt(0).toUpperCase() : nextLetter();
+    t.parent = parent && parent.s >= 0.5 ? parent.p.name : null;
+    t.name = unique(`Team ${L}${L}`);
   }
   // Raid leaders med deres rigtige navne fra loggene
   for (const t of TEAMS) t.leaders = (t.leaders || []).map(l => [...t.roster].find(n => nameKey(n) === nameKey(l)) || l);
   TEAMS.forEach(t => { t.reps.reverse(); t.last = t.reps[0].start; });
-  TEAMS.sort((a, b) => b.cap - a.cap || a.name.localeCompare(b.name));
+  TEAMS.sort((a, b) => b.cap - a.cap || a.name.length - b.name.length || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)); // ikke localeCompare: på dansk er "AA" = "Å"
 }
 const nameTag = p => `<span class="cls-dot" style="--cls:${CLASS_COLOR[p.cls] || '#888'}"></span><b>${esc(p.name)}</b> <span class="muted small">${esc(p.spec || '')} ${esc(p.cls || '')}</span>`;
 const parse = v => `<b style="color:${parseColor(v)}">${v == null ? '–' : Math.floor(v)}</b>`;
@@ -110,7 +124,7 @@ function viewHome() {
       <form class="big-search"><input type="text" class="search" placeholder="Character name" aria-label="Character name" autocomplete="off"><div class="hits" hidden></div></form>
       ${mine ? `<p>Last time: <a href="${link({ p: mine.name })}">${esc(mine.name)}</a></p>` : ''}
     </div>
-    ${IDX.reports.length ? `<div class="teams">${TEAMS.map(t => `<div class="card"><div class="row"><h3>${esc(t.name)}</h3><span class="muted small">${t.reps.length} raid${t.reps.length > 1 ? 's' : ''} · ${t.roster.size} raiders${t.leaders.length ? ` · raid leaders: ${t.leaders.map(n => PLAYERS.has(n) ? `<a href="${link({ p: n })}">${esc(n)}</a>` : esc(n)).join(', ')}` : ''}</span></div>
+    ${IDX.reports.length ? `<div class="teams">${TEAMS.map(t => `<div class="card"><div class="row"><h3>${esc(t.name)}</h3><span class="muted small">${/^\d/.test(t.name) ? '' : t.cap + '-man · '}${t.reps.length} raid${t.reps.length > 1 ? 's' : ''} · ${t.roster.size} raiders${t.parent ? ` · mostly from ${esc(t.parent)}` : ''}${t.leaders.length ? ` · raid leaders: ${t.leaders.map(n => PLAYERS.has(n) ? `<a href="${link({ p: n })}">${esc(n)}</a>` : esc(n)).join(', ')}` : ''}</span></div>
         ${t.reps.slice(0, 8).map(raidLine).join('')}
         ${t.reps.length > 8 ? `<details><summary class="small muted">Older raids (${t.reps.length - 8})</summary>${t.reps.slice(8).map(raidLine).join('')}</details>` : ''}</div>`).join('')}</div>`
       : `<div class="card"><p class="empty">No raids here yet. They show up within an hour or two of the log being posted in #logs on Discord.</p></div>`}
