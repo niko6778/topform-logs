@@ -2,8 +2,6 @@
 // Bygger på de samme tops/-filer som "World top"-sammenligningen. Siden: #g=1&z=<zone>-<size>&e=<boss>&s=<Class>-<Spec>
 const sizeName = z => (z.size ? `${z.size}-man` : '');
 const zoneKey = z => `${z.id}-${z.size}`;
-// Navn på "On the boss"-ting, man kan glemme: curses, armor-debuffs osv.
-const BOSS_DEBUFF_RE = /curse of|sunder armor|expose armor|faerie fire|hunter's mark|demoralizing|thunder clap|judgement of|winter's chill|shadow weaving|scorch|improved scorch|insect swarm|scorpid sting|vampiric embrace|shadow vulnerability|mangle|gift of arthas|hemorrhage|stormstrike|bloodboil|tremor|crystal yield|holy sunder/i;
 
 async function viewGuide(h) {
   const zones = (IDX.zones || []).filter(z => z.encounters && z.encounters.length);

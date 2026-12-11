@@ -292,6 +292,16 @@ function castTimes(ev) {
   return m;
 }
 const mmss = ms => { const s = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+// Debuffs på bossen, som kun én i raidet behøver holde oppe (curses, armor, marks …)
+const BOSS_DEBUFF_RE = /curse of|sunder armor|expose armor|faerie fire|hunter's mark|demoralizing|thunder clap|judgement of|winter's chill|shadow weaving|improved scorch|insect swarm|scorpid sting|shadow vulnerability|mangle|gift of arthas|stormstrike/i;
+// Holdt en anden i raidet den oppe? raid = de andre spilleres opsummeringer fra samme kamp
+function keptUpBy(raid, name) {
+  for (const s of raid || []) {
+    if (s.debuffs) { const d = s.debuffs.find(x => x.name === name); if (d && d.uptime >= 0.4) return { up: d.uptime }; }
+    else if ((s.casts || []).some(c => c.name === name && c.count > 0)) return { casts: true };
+  }
+  return null;
+}
 function coach(me, tops, opt = {}) {
   const unit = opt.unit || 'DPS';
   const out = [];
@@ -306,10 +316,14 @@ function coach(me, tops, opt = {}) {
 
   for (const r of rows) {
     const dmg = r.myPerSec > 0 || r.topPerSec > 0;
+    // Boss-debuffs: har en anden i raidet allerede holdt den oppe, er der intet at rette
+    const shared = BOSS_DEBUFF_RE.test(r.name);
+    if (shared && opt.raid && keptUpBy(opt.raid, r.name)) continue;
+    const sharedNote = shared ? (opt.raid ? ' Nobody else in your raid kept it up on this boss either.' : ' (Only needed if nobody else in the raid keeps it up.)') : '';
     // 1. Evner de andre bruger, som du aldrig trykker på
     if (!r.mine && r.usedBy >= half && (r.topShare >= 0.03 || r.topCpm >= 0.5)) {
       out.push({ kind: 'missing', icon: r.icon, title: `Start using ${r.name}`,
-        text: `${r.usedBy} of ${r.of} use it${dmg ? ` – it is ${(r.topShare * 100).toFixed(0)}% of their ${unit === 'HPS' ? 'healing' : 'damage'}` : ` – about ${Math.max(1, Math.round(r.topCpm * minutes))} times in a fight this long`}. You never cast it.`,
+        text: `${r.usedBy} of ${r.of} use it${dmg ? ` – it is ${(r.topShare * 100).toFixed(0)}% of their ${unit === 'HPS' ? 'healing' : 'damage'}` : ` – about ${Math.max(1, Math.round(r.topCpm * minutes))} times in a fight this long`}. You never cast it.` + sharedNote,
         value: r.valCasts > 0 ? r.valCasts : null });
       continue;
     }
@@ -321,7 +335,7 @@ function coach(me, tops, opt = {}) {
     if (!auto && diff >Math.max(0.3, r.topCpm * 0.15) && r.usedBy >= half && r.topCpm >= 0.5) {
       const more = Math.round(diff * minutes);
       out.push({ kind: 'more', icon: r.icon, title: `Cast ${r.name} more`,
-        text: `You cast it ${relPct(r.myCpm, r.topCpm)} less often than them: ${r.mine.uses} times, they about ${Math.round(r.topCpm * minutes)} in a fight this long (${more} more).`
+        text: `You cast it ${relPct(r.myCpm, r.topCpm)} less often than them: ${r.mine.uses} times, they about ${Math.round(r.topCpm * minutes)} in a fight this long (${more} more).` + sharedNote
           + (r.topShare > r.myShare + 0.03 ? ` It is ${(r.topShare * 100).toFixed(0)}% of their ${unit === 'HPS' ? 'healing' : 'damage'}, ${(r.myShare * 100).toFixed(0)}% of yours.` : ''),
         value: r.valCasts > 0 ? r.valCasts : null });
     }

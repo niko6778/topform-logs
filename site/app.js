@@ -125,7 +125,7 @@ function viewHome() {
       <p class="muted">See your parses on every boss, and what the best players of your spec do differently.</p>
       <form class="big-search"><input type="text" class="search" placeholder="Character name" aria-label="Character name" autocomplete="off"><div class="hits" hidden></div></form>
       ${mine ? `<p>Last time: <a href="${link({ p: mine.name })}">${esc(mine.name)}</a></p>` : ''}
-      <p><a class="btn" href="#g=1">📖 Class guides – what the best do on each boss</a></p>
+      <p><a class="btn" href="#g=1">📖 Class guides – what the best do on each boss</a> <a class="btn ghost" href="#rl=1">🔒 Raid Leader overblik</a></p>
     </div>
     ${IDX.reports.length ? teamSections(t => `<div class="card"><div class="row"><h3>${esc(t.name)}</h3><span class="muted small">${t.pug ? 'raids with other guilds · ' : /^\d/.test(t.name) ? '' : t.cap + '-man · '}${t.reps.length} raid${t.reps.length > 1 ? 's' : ''} · ${t.roster.size} ${t.pug ? 'Topform raiders' : 'raiders'}${t.parent ? ` · mostly from ${esc(t.parent)}` : ''}${t.leaders.length ? ` · raid leaders: ${t.leaders.map(n => PLAYERS.has(n) ? `<a href="${link({ p: n })}">${esc(n)}</a>` : esc(n)).join(', ')}` : ''}</span></div>
         ${t.reps.slice(0, 8).map(raidLine).join('')}
@@ -192,13 +192,13 @@ async function fillTips(p, my) {
     const [pe, w] = await Promise.all([getJson(`peers/${topKey(k.f, d)}-b${band(k)}.json`).catch(() => null), getJson(`tops/${topKey(k.f, d)}.json`).catch(() => null)]);
     const pick = [pe, w].find(f => f && f.v === 2 && f.tops && f.tops.length);
     const me = unpack(d.s);
-    return { k, d, me, tops: pick ? pick.tops.map(unpack) : [] };
+    return { k, d, me, raid: Object.entries(data.players).filter(([n]) => n !== p.name).map(([, x]) => x.s), tops: pick ? pick.tops.map(unpack) : [] };
   }));
   if (my !== seq) return;
   const got = res.filter(Boolean), compared = got.filter(r => r.tops.length);
   if (!got.length) { box.innerHTML = ''; return; }
   const tips = new Map();
-  for (const r of compared) for (const a of coach(r.me, r.tops, { unit: unitOf(r.k), role: r.d.role })) {
+  for (const r of compared) for (const a of coach(r.me, r.tops, { unit: unitOf(r.k), role: r.d.role, raid: r.raid })) {
     const t = tips.get(a.title) || tips.set(a.title, { ...a, n: 0, value: 0, fights: [] }).get(a.title);
     t.n++; t.value += a.value || 0; t.fights.push(r.k);
   }
@@ -279,7 +279,8 @@ async function route() {
   const rep = IDX.reports.find(r => r.code === h.get('r')), p = PLAYERS.get(h.get('p')), f = rep && rep.kills.find(x => x.id === +h.get('f'));
   let html, after = null;
   try {
-    if (h.get('g')) html = await viewGuide(h);
+    if (h.get('rl')) html = await viewRL(h);
+    else if (h.get('g')) html = await viewGuide(h);
     else if (p && f) { if (!v.querySelector('.seg')) v.innerHTML = '<p class="empty">Loading…</p>'; html = await viewBoss(p, rep, f, h.get('c')); }
     else if (p) { html = viewRaider(p); after = () => fillTips(p, my); }
     else if (rep) { html = viewRaid(rep); after = () => fillRaidCompare(rep, +h.get('b'), my); }
@@ -302,6 +303,8 @@ document.addEventListener('click', e => {
   if (g && !g.disabled) { e.preventDefault(); const h = new URLSearchParams(location.hash.slice(1)); h.set('c', g.dataset.group); location.hash = h; return; }
   const z = e.target.closest('[data-tlzoom]');
   if (z && TL) { TL.zoom = +z.dataset.tlzoom; $('timeline').innerHTML = timelineInner(); return; }
+  if (e.target.closest('[data-act="rlSignIn"]')) { e.preventDefault(); rlSignIn(); return; }
+  if (e.target.closest('[data-act="rlSignOut"]')) { e.preventDefault(); firebase.auth().signOut(); return; }
   if (e.target.closest('[data-act="share"]')) { e.preventDefault(); share(); }
 });
 document.addEventListener('change', e => { if (e.target.dataset.change === 'tlwho' && TL) { TL.who = +e.target.value; $('timeline').innerHTML = timelineInner(); return; } if (e.target.dataset.change === 'pickRaidBoss') { const h = new URLSearchParams(location.hash.slice(1)); h.set('b', e.target.value); location.hash = h; return; } if (e.target.dataset.change === 'pickFight') { const h = new URLSearchParams(location.hash.slice(1)); h.set('f', e.target.value); location.hash = h; } });

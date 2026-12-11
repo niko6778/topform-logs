@@ -112,7 +112,7 @@ function viewPlayer(rep, A) {
       return `<tr><td>${esc(name)}</td><td class="num"><b>${show(mine, o)}</b> ${delta(mine, cmp, o)}</td><td class="num ${group === 'peers' ? 'hl' : ''}">${p == null ? '<span class="muted">–</span>' : show(p, o)}</td><td class="num ${group === 'world' ? 'hl' : ''}">${w == null ? '<span class="muted">–</span>' : show(w, o)}</td></tr>`; }).join('')}
     </tbody></table>`;
 
-  const advice = coach(me, tops, { unit, role });
+  const advice = coach(me, tops, { unit, role, raid: A.raid });
   const top3 = advice.filter(a => a.value > 0).slice(0, 3);
   const gap = (avg(tops, s => s.perSec) || 0) - me.perSec;
   const diffCard = `<div class="card"><h3>Biggest differences</h3>${how('exact', `Numbers come straight from Warcraft Logs. Their column is an average of only ${tops.length} players, so one unusual kill can move it.`)}

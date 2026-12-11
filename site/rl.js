@@ -1,0 +1,161 @@
+// ---------- Raid Leader overblik (kræver login) ----------
+// Samme Google-login og adgangsliste som roster-siden: den der kan læse /officers i Firebase, er raid leader.
+// Fokus: hele raidet bliver bedre (consumes, enchants, buffs, boss-debuffs, deaths) – ikke min-maxing af den enkelte.
+const RL_FIREBASE = {
+  apiKey: 'AIzaSyDEUumla0Beh1GCDEMss6RyS3DV4dCwrl0', authDomain: 'pejsen-63f0d.firebaseapp.com',
+  databaseURL: 'https://pejsen-63f0d-default-rtdb.europe-west1.firebasedatabase.app', projectId: 'pejsen-63f0d',
+  storageBucket: 'pejsen-63f0d.firebasestorage.app', messagingSenderId: '146990349414', appId: '1:146990349414:web:b60a23be77aa8d807fc1a7',
+};
+const RL = { state: 'idle', user: null, error: '' }; // idle | loading | out | checking | ok | denied
+const loadScript = src => new Promise((ok, bad) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = bad; document.head.appendChild(s); });
+async function rlInit() {
+  if (RL.state !== 'idle') return;
+  RL.state = 'loading';
+  try {
+    for (const m of ['app', 'auth', 'database']) await loadScript(`https://www.gstatic.com/firebasejs/10.12.2/firebase-${m}-compat.js`);
+    if (!firebase.apps.length) firebase.initializeApp(RL_FIREBASE);
+    firebase.auth().onAuthStateChanged(async user => {
+      RL.user = user;
+      if (!user) { RL.state = 'out'; return rlRefresh(); }
+      RL.state = 'checking'; rlRefresh();
+      // Adgang = Firebase lader dig læse adgangslisten (kun ejeren og raid leaders kan det)
+      try { await firebase.database().ref('officers').once('value'); RL.state = user.emailVerified ? 'ok' : 'denied'; RL.error = user.emailVerified ? '' : 'Your email is not verified.'; }
+      catch (e) { RL.state = 'denied'; RL.error = /permission/i.test(e.message) ? '' : e.message; }
+      rlRefresh();
+    });
+  } catch (e) { RL.state = 'denied'; RL.error = 'Could not load the sign-in.'; rlRefresh(); }
+}
+const rlRefresh = () => { if (new URLSearchParams(location.hash.slice(1)).get('rl')) route(); };
+async function rlSignIn() { try { await firebase.auth().signInWithPopup(new firebase.auth.GoogleAuthProvider()); } catch (e) { if (!/popup-closed|cancelled/.test(e.code || '')) toast(e.message); } }
+
+const RL_CONSUMES = [
+  ['Flask / elixir', /flask|elixir|mongoose|of the giants|greater arcane|supreme power|shadow power|fire power|frost power|firepower|agility|sages|fortitude|defense/i, 0.5],
+  ['Food', /well fed|nourished|food/i, 0.5],
+];
+const RL_BUFFS = [['Intellect', /arcane (intellect|brilliance)/i, 'Mage'], ['Mark of the Wild', /(mark|gift) of the wild/i, 'Druid'], ['Fortitude', /fortitude/i, 'Priest'], ['Blessing', /blessing of/i, 'Paladin'], ['Spirit', /divine spirit|prayer of spirit/i, 'Priest']];
+// Boss-debuffs raidet bør holde oppe, og hvilken class der lægger dem
+const RL_DUTIES = [['Sunder Armor', /sunder armor/i, 'Warrior'], ['Curse of Recklessness', /curse of recklessness/i, 'Warlock'], ['Curse of the Elements', /curse of the elements/i, 'Warlock'], ['Curse of Shadow', /curse of shadow/i, 'Warlock'],
+  ['Faerie Fire', /faerie fire/i, 'Druid'], ["Hunter's Mark", /hunter's mark/i, 'Hunter'], ['Demoralizing Shout/Roar', /demoralizing/i, 'Warrior'], ['Thunder Clap', /thunder clap/i, 'Warrior'], ['Judgement', /judgement of/i, 'Paladin'], ['Shadow Weaving', /shadow weaving/i, 'Priest'], ["Winter's Chill / Scorch", /winter's chill|scorch/i, 'Mage']];
+
+async function viewRL(h) {
+  rlInit();
+  const head = `<a class="btn small ghost" href="#">← Home</a><h1 style="margin:10px 0 2px">🔒 Raid Leader overblik</h1>
+    <p class="muted" style="margin:0 0 12px">Where the raid as a whole can get better: consumables, enchants, raid buffs, boss debuffs and deaths. Built for helping people, not for min-maxing single players.</p>`;
+  if (RL.state === 'idle' || RL.state === 'loading' || RL.state === 'checking') return head + `<div class="card"><p class="empty">Checking access…</p></div>`;
+  if (RL.state === 'out') return head + `<div class="card"><p>Sign in with the Google account you use on the raid roster. Only raid leaders on the roster's access list (Settings → Access) can open this page.</p><button class="btn primary" data-act="rlSignIn">Sign in with Google</button></div>`;
+  if (RL.state === 'denied') return head + `<div class="card"><p><b>${esc(RL.user && RL.user.email)}</b> doesn't have access.${RL.error ? ' ' + esc(RL.error) : ''} Ask the guild owner to add you under Settings → Access on the raid roster.</p><button class="btn ghost" data-act="rlSignOut">Sign out</button></div>`;
+  // Valg af raid
+  const raids = IDX.reports.filter(r => !r.pug && r.kills.length);
+  if (!raids.length) return head + '<div class="card"><p class="empty">No raids yet.</p></div>';
+  const rep = raids.find(r => r.code === h.get('r')) || raids[0];
+  const picker = `<div class="row wrap" style="gap:6px;margin-bottom:12px">${raids.slice(0, 12).map(r => `<a class="chip ${r === rep ? 'on' : ''}" href="${link({ rl: 1, r: r.code })}">${esc(r.team || '')} ${esc(r.zone || r.title)} <span class="muted small">${when(r.start)}</span></a>`).join('')}
+    <span class="spacer"></span><span class="small muted">${esc(RL.user.email)} · <a href="#" data-act="rlSignOut">sign out</a></span></div>`;
+  const fights = (await Promise.all(rep.kills.map(f => getJson(`fights/${rep.code}-${f.id}.json`).then(d => (d ? { f, d } : null))))).filter(Boolean);
+  if (!fights.length) return head + picker + '<div class="card"><p class="empty">This raid is not analysed yet.</p></div>';
+  return head + picker + rlSummary(fights) + rlPlayers(fights) + rlDuties(fights);
+}
+
+// Pr. spiller over alle kills i raidet
+function rlRows(fights) {
+  const by = new Map();
+  // En slot tæller kun som "mangler enchant", når mindst halvdelen af raidet har en enchant på den slot
+  const slotHave = new Map(), slotAll = new Map();
+  for (const { d } of fights) for (const p of Object.values(d.players)) for (const g of (p.s.gear && p.s.gear.items) || []) { slotAll.set(g.slot, (slotAll.get(g.slot) || 0) + 1); if (g.ench) slotHave.set(g.slot, (slotHave.get(g.slot) || 0) + 1); }
+  const usual = slot => (slotHave.get(slot) || 0) >= 0.5 * (slotAll.get(slot) || 1);
+  for (const { f, d } of fights) for (const [name, p] of Object.entries(d.players)) {
+    const r = by.get(name) || by.set(name, { name, cls: p.cls, role: p.role, n: 0, cons: RL_CONSUMES.map(() => 0), pots: 0, deaths: 0, active: [], weapon: 0, weaponN: 0, ench: new Set() }).get(name);
+    const s = p.s; r.n++;
+    RL_CONSUMES.forEach(([, re, min], i) => { if ((s.auras || []).some(a => re.test(a.name) && a.uptime >= min)) r.cons[i]++; });
+    r.pots += (s.pots || 0) + (s.casts || []).filter(c => POTION_RE.test(c.name) && !/healthstone/i.test(c.name)).reduce((a, c) => a + c.count, 0) > 0 ? 1 : 0;
+    r.deaths += s.deaths || 0;
+    if (s.activePct != null) r.active.push(s.activePct);
+    const items = (s.gear && s.gear.items) || [];
+    const mh = items.find(g => g.slot === 15);
+    if (mh) { r.weaponN++; if (mh.temp) r.weapon++; }
+    for (const g of items) if (!g.ench && ENCHANT_SLOTS.includes(g.slot) && usual(g.slot)) r.ench.add(SLOT_NAMES[g.slot]);
+  }
+  return [...by.values()].map(r => {
+    const issues = [];
+    if (r.cons[0] < r.n) issues.push(`no flask/elixir on ${r.n - r.cons[0]} of ${r.n}`);
+    if (r.cons[1] < r.n) issues.push(`no food on ${r.n - r.cons[1]} of ${r.n}`);
+    if (r.weaponN && r.weapon < r.weaponN) issues.push('no weapon oil/stone');
+    if (r.ench.size) issues.push(`missing enchant: ${[...r.ench].join(', ')}`);
+    if (r.deaths) issues.push(`${r.deaths} death${r.deaths > 1 ? 's' : ''}`);
+    return { ...r, act: r.active.length ? mean(r.active) : null, issues };
+  }).sort((a, b) => b.issues.length - a.issues.length || a.name.localeCompare(b.name));
+}
+
+function rlSummary(fights) {
+  const rows = rlRows(fights), n = rows.length;
+  const count = fn => rows.filter(fn).length;
+  const pts = [
+    [count(r => r.cons[0] < r.n), 'without a flask or elixir on at least one boss'],
+    [count(r => r.cons[1] < r.n), 'without food buff on at least one boss'],
+    [count(r => r.weaponN && r.weapon < r.weaponN), 'without weapon oil or sharpening stone'],
+    [count(r => r.ench.size), 'with missing enchants'],
+    [count(r => r.pots === 0), 'who used no potion on any boss'],
+    [count(r => r.deaths > 0), 'who died at least once on a kill'],
+  ].filter(([k]) => k > 0).sort((a, b) => b[0] - a[0]);
+  const missingDuties = rlDutyStatus(fights).filter(x => x.status === 'missing');
+  return `<div class="card"><h3>Biggest wins for the raid</h3>${how('exact', `From ${fights.length} boss kill${fights.length > 1 ? 's' : ''} in this raid. Consumables count when they were up for at least half the fight. Enchants count only on slots where most of the raid has one.`)}
+    <ul class="notes">${pts.map(([k, t]) => `<li><b>${k} of ${n}</b> ${t}</li>`).join('')}
+    ${missingDuties.length ? `<li><b>Boss debuffs nobody kept up:</b> ${[...new Set(missingDuties.map(x => x.name))].map(esc).join(', ')} – see below which bosses.</li>` : ''}
+    ${!pts.length && !missingDuties.length ? '<li class="ok-txt">Nothing big to fix – consumables, enchants and boss debuffs look good.</li>' : ''}</ul></div>`;
+}
+
+function rlPlayers(fights) {
+  const rows = rlRows(fights);
+  const cell = (ok, txt) => `<td class="num ${ok ? 'ok-txt' : 'bad-txt'}">${txt}</td>`;
+  return `<div class="card table-wrap"><h3>Players</h3>${how('exact', 'Each column counts boss kills in this raid. Red means it was missing on at least one boss. Sorted by most things to fix.')}
+    <table class="cmp rl"><thead><tr><th>Player</th><th class="num">Kills</th><th class="num">Flask / elixir</th><th class="num">Food</th><th class="num">Potion used</th><th class="num">Weapon oil/stone</th><th>Enchants</th><th class="num">Deaths</th><th class="num" title="Time spent casting or attacking">Active</th></tr></thead><tbody>
+    ${rows.map(r => `<tr><td><a href="${link({ p: r.name })}" style="color:${CLASS_COLOR[r.cls] || 'inherit'}">${esc(r.name)}</a> <span class="muted small">${esc(r.role === 'healers' ? 'healer' : r.role === 'tanks' ? 'tank' : '')}</span></td><td class="num">${r.n}</td>
+      ${cell(r.cons[0] === r.n, `${r.cons[0]}/${r.n}`)}${cell(r.cons[1] === r.n, `${r.cons[1]}/${r.n}`)}${cell(r.pots > 0, `${r.pots}/${r.n}`)}
+      ${r.weaponN ? cell(r.weapon === r.weaponN, `${r.weapon}/${r.weaponN}`) : '<td class="num muted">–</td>'}
+      <td class="${r.ench.size ? 'bad-txt' : 'ok-txt'} small">${r.ench.size ? esc([...r.ench].join(', ')) : 'all'}</td>
+      ${cell(!r.deaths, r.deaths)}<td class="num ${r.act != null && r.act < 0.85 ? 'bad-txt' : ''}">${pct(r.act, 0)}</td></tr>`).join('')}</tbody></table></div>`;
+}
+
+// Boss-debuffs: holdt nogen dem oppe, når der var en af den class med?
+function rlDutyStatus(fights) {
+  const out = [];
+  for (const { f, d } of fights) {
+    const ps = Object.entries(d.players);
+    for (const [name, re, cls] of RL_DUTIES) {
+      const has = ps.filter(([, p]) => p.cls === cls);
+      if (!has.length) continue;
+      const withDeb = ps.filter(([, p]) => p.s.debuffs);
+      let up = null; const who = [];
+      if (withDeb.length) {
+        for (const [n, p] of withDeb) { const x = (p.s.debuffs || []).filter(a => re.test(a.name)).reduce((a, b) => Math.max(a, b.uptime), 0); if (x > 0) { who.push(n); up = Math.max(up || 0, x); } }
+      } else for (const [n, p] of ps) if ((p.s.casts || []).some(c => re.test(c.name))) who.push(n);
+      out.push({ boss: f.name, name, cls, up, who, status: who.length ? (up != null && up < 0.5 ? 'low' : 'ok') : 'missing' });
+    }
+  }
+  return out;
+}
+function rlDuties(fights) {
+  const st = rlDutyStatus(fights);
+  if (!st.length) return '';
+  const names = [...new Set(st.map(x => x.name))], bosses = [...new Set(st.map(x => x.boss))];
+  const exact = fights.some(({ d }) => Object.values(d.players).some(p => p.s.debuffs));
+  return `<div class="card table-wrap"><h3>Boss debuffs</h3>${how(exact ? 'est' : 'guess', exact ? 'Uptime of debuffs your raid put on enemies (across all enemies). Only shown when someone of that class was in the raid. Not every debuff is wanted on every boss – e.g. one curse per warlock.' : 'Uptime is collected from the next raids on. For now: did anyone cast it at all. Not every debuff is wanted on every boss – e.g. one curse per warlock.')}
+    <table class="cmp"><thead><tr><th>Debuff</th>${bosses.map(b => `<th>${esc(b)}</th>`).join('')}</tr></thead><tbody>
+    ${names.map(nm => `<tr><td><b>${esc(nm)}</b> <span class="muted small">${esc(st.find(x => x.name === nm).cls)}</span></td>${bosses.map(b => { const x = st.find(y => y.name === nm && y.boss === b);
+      return !x ? '<td class="muted">–</td>' : `<td class="${x.status === 'missing' ? 'bad-txt' : x.status === 'low' ? 'warn-txt' : 'ok-txt'}" title="${esc(x.who.join(', '))}">${x.status === 'missing' ? 'nobody' : x.up != null ? pct(x.up, 0) : '✓ ' + x.who.length}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>`;
+}
+
+// Raid-buffs: hvor mange havde dem
+function rlBuffs(fights) {
+  const rows = RL_BUFFS.map(([name, re, cls]) => {
+    let have = 0, all = 0;
+    const missing = new Map();
+    for (const { d } of fights) {
+      if (!Object.values(d.players).some(p => p.cls === cls)) continue;
+      for (const [n, p] of Object.entries(d.players)) { all++; if ((p.s.auras || []).some(a => re.test(a.name) && a.uptime >= 0.5)) have++; else missing.set(n, (missing.get(n) || 0) + 1); }
+    }
+    return { name, cls, have, all, missing };
+  }).filter(r => r.all);
+  if (!rows.length) return '';
+  return `<div class="card"><h3>Raid buffs</h3>${how('exact', 'Share of players who had the buff for at least half of each kill, counted only when that class was in the raid.')}
+    <ul class="notes">${rows.map(r => `<li><b>${esc(r.name)}</b> (${esc(r.cls)}): ${pct(r.have / r.all, 0)} of players${r.missing.size ? ` – missing most: ${[...r.missing].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([n, k]) => `${esc(n)} (${k})`).join(', ')}` : ''}</li>`).join('')}</ul></div>`;
+}
