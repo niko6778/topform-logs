@@ -32,26 +32,39 @@ function buildPlayers() {
 }
 // Hold: 40-mand, 20-mand A/B, 10-mand. Et raid hører til det hold, hvis spillere det deler flest af (fra ældst til nyest).
 // Et 20-mands raid der fortsætter dagen efter, får samme hold, fordi det er de samme spillere.
-let TEAMS = [];
+let TEAMS = [], TEAM_CFG = [];
+const nameKey = s => norm(s).replace(/[\s'’-]/g, '');
 function buildTeams() {
   TEAMS = [];
   const sizeOf = r => Math.max(0, ...r.kills.map(k => k.size || 0)) || Object.keys(r.chars || {}).length;
+  // Hold fra site/teams.json: kendes på deres raids, raid leaders og spillere (gælder ikke 40-mands raids, hvor alle er med)
+  const named = TEAM_CFG.map(c => ({ cfg: c, name: c.name, leaders: c.leaders || [], keys: new Set([...(c.leaders || []), ...(c.players || [])].map(nameKey)), roster: new Set(), reps: [] }));
   for (const rep of IDX.reports.slice().sort((a, b) => a.start - b.start)) {
     const size = sizeOf(rep), cap = size > 25 ? 40 : size > 12 ? 20 : 10;
     const names = Object.keys(rep.chars || {});
-    let best = null, bestShare = 0;
-    for (const t of TEAMS.filter(t => t.cap === cap)) {
-      const share = names.filter(n => t.roster.has(n)).length / Math.max(1, Math.min(names.length, t.roster.size));
-      if (share > bestShare) { best = t; bestShare = share; }
+    let best = named.find(t => (t.cfg.reports || []).includes(rep.code));
+    if (!best && cap < 40) {
+      const hits = named.map(t => ({ t, n: names.filter(n => t.keys.has(nameKey(n))).length })).filter(x => x.n).sort((a, b) => b.n - a.n);
+      if (hits.length) best = hits[0].t;
     }
-    if (!best || bestShare < 0.4) TEAMS.push(best = { cap, roster: new Set(), reps: [] });
+    if (best) { best.cap = best.cap || cap; if (!TEAMS.includes(best)) TEAMS.push(best); }
+    else {
+      let bestShare = 0;
+      for (const t of TEAMS.filter(t => t.cap === cap)) {
+        const share = names.filter(n => t.roster.has(n)).length / Math.max(1, Math.min(names.length, t.roster.size));
+        if (share > bestShare) { best = t; bestShare = share; }
+      }
+      if (!best || bestShare < 0.4) TEAMS.push(best = { cap, roster: new Set(), reps: [], leaders: [] });
+    }
     names.forEach(n => best.roster.add(n));
     best.reps.push(rep); rep.team = best;
   }
   for (const cap of [40, 20, 10]) {
-    const ts = TEAMS.filter(t => t.cap === cap);
+    const ts = TEAMS.filter(t => t.cap === cap && !t.cfg);
     ts.forEach((t, i) => { t.name = `${cap}-man` + (ts.length > 1 ? ' ' + String.fromCharCode(65 + i) : ''); });
   }
+  // Raid leaders med deres rigtige navne fra loggene
+  for (const t of TEAMS) t.leaders = (t.leaders || []).map(l => [...t.roster].find(n => nameKey(n) === nameKey(l)) || l);
   TEAMS.forEach(t => { t.reps.reverse(); t.last = t.reps[0].start; });
   TEAMS.sort((a, b) => b.cap - a.cap || a.name.localeCompare(b.name));
 }
@@ -97,7 +110,7 @@ function viewHome() {
       <form class="big-search"><input type="text" class="search" placeholder="Character name" aria-label="Character name" autocomplete="off"><div class="hits" hidden></div></form>
       ${mine ? `<p>Last time: <a href="${link({ p: mine.name })}">${esc(mine.name)}</a></p>` : ''}
     </div>
-    ${IDX.reports.length ? `<div class="teams">${TEAMS.map(t => `<div class="card"><div class="row"><h3>${esc(t.name)}</h3><span class="muted small">${t.reps.length} raid${t.reps.length > 1 ? 's' : ''} · ${t.roster.size} raiders</span></div>
+    ${IDX.reports.length ? `<div class="teams">${TEAMS.map(t => `<div class="card"><div class="row"><h3>${esc(t.name)}</h3><span class="muted small">${t.reps.length} raid${t.reps.length > 1 ? 's' : ''} · ${t.roster.size} raiders${t.leaders.length ? ` · raid leaders: ${t.leaders.map(n => PLAYERS.has(n) ? `<a href="${link({ p: n })}">${esc(n)}</a>` : esc(n)).join(', ')}` : ''}</span></div>
         ${t.reps.slice(0, 8).map(raidLine).join('')}
         ${t.reps.length > 8 ? `<details><summary class="small muted">Older raids (${t.reps.length - 8})</summary>${t.reps.slice(8).map(raidLine).join('')}</details>` : ''}</div>`).join('')}</div>`
       : `<div class="card"><p class="empty">No raids here yet. They show up within an hour or two of the log being posted in #logs on Discord.</p></div>`}
@@ -273,7 +286,7 @@ document.addEventListener('change', e => { if (e.target.dataset.change === 'pick
 $('theme').addEventListener('click', () => { const r = document.documentElement; r.dataset.theme = r.dataset.theme === 'dark' ? 'light' : 'dark'; localStorage.setItem('topform.theme', r.dataset.theme); });
 document.documentElement.dataset.theme = localStorage.getItem('topform.theme') || 'dark';
 wireSearch($('top-search'));
-getJson('index.json').then(i => { if (i) IDX = i; buildPlayers(); buildTeams(); return route(); }).catch(() => { $('view').innerHTML = '<p class="empty">Could not load the raids. Reload the page to try again.</p>'; });
+Promise.all([getJson('index.json'), fetch('teams.json?t=' + Date.now()).then(r => (r.ok ? r.json() : {})).catch(() => ({}))]).then(([i, t]) => { if (i) IDX = i; TEAM_CFG = (t && t.teams) || []; buildPlayers(); buildTeams(); return route(); }).catch(() => { $('view').innerHTML = '<p class="empty">Could not load the raids. Reload the page to try again.</p>'; });
 
 // Raid-siden: strats mod de hurtigste guilds på den valgte boss
 async function fillRaidCompare(rep, bossId, my) {

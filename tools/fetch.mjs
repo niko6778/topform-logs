@@ -129,6 +129,7 @@ async function findLogs() {
     }
   };
   try { add(fs.readFileSync('logs.txt', 'utf8')); } catch { /* valgfri fil */ }
+  for (const t of TEAMS_CFG) for (const code of t.reports || []) if (!found.has(code)) found.set(code, "forever.warcraftlogs.com");
   if (LOGS_URL) {
     try {
       const res = await fetch(LOGS_URL.trim(), { signal: AbortSignal.timeout(20e3) });
@@ -141,6 +142,9 @@ async function findLogs() {
 // Andre logs fra de samme uploadere (og guilden, hvis loggen er lagt under en guild)
 // Guildens egen side (forever.warcraftlogs.com/guild/eu/pvp/topform) er hovedkilden: alle logs der lægges under guilden tages med.
 const GUILD = { name: 'Topform', server: 'pvp', region: 'eu' };
+// Raid-hold og deres raid leaders (site/teams.json – udgives også, så siden kan navngive holdene)
+const TEAMS_CFG = (() => { try { return JSON.parse(fs.readFileSync('site/teams.json', 'utf8')).teams || []; } catch { return []; } })();
+const nameKey = s => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ\s'’-]/g, '');
 async function discover(found) {
   if (!index.guildId) {
     const g = await attempt('finding the guild', () => gql(`query($n:String,$s:String,$r:String) { guildData { guild(name:$n, serverSlug:$s, serverRegion:$r) { id name } } }`,
@@ -155,13 +159,18 @@ async function discover(found) {
     for (const r of list) found.set(r.code, 'forever.warcraftlogs.com'); // guildens egne logs: altid med
     console.log(`Guild logs (last ${DISCOVER_DAYS} days): ${list.length}`);
   }
-  const owners = new Set(index.reports.map(r => r.owner).filter(Boolean));
-  if (!owners.size) return;
-  const parts = [...owners].map((id, i) => `u${i}: reports(userID:${id}, startTime:${since}, limit:50) { data { code startTime endTime } }`);
-  const d = await gql(`{ reportData { ${parts.join('\n')} } }`, {}, parts.length * 2);
-  const cands = Object.values(d.reportData).flatMap(x => (x && x.data) || []).filter(r => !found.has(r.code) && !index.rejected.includes(r.code));
-  if (!cands.length) return;
+  // Logs fra dem der plejer at uploade, og logs hvor holdenes raid leaders er med (site/teams.json)
+  const owners = [...new Set(index.reports.map(r => r.owner).filter(Boolean))];
   const known = knownNames();
+  const leaders = [...new Set(TEAMS_CFG.flatMap(t => t.leaders || []).map(l => [...known].find(n => nameKey(n) === nameKey(l)) || String(l).replace(/\s+/g, '')))];
+  const parts = owners.map((id, i) => `u${i}: reports(userID:${id}, startTime:${since}, limit:50) { data { code startTime endTime } }`);
+  const lparts = leaders.map((n, i) => `l${i}: character(name:${q(n)}, serverSlug:${q(GUILD.server)}, serverRegion:${q(GUILD.region)}) { recentReports(limit:25) { data { code startTime endTime } } }`);
+  if (!parts.length && !lparts.length) return;
+  const d = await gql(`{ ${parts.length ? `reportData { ${parts.join('\n')} }` : ''} ${lparts.length ? `characterData { ${lparts.join('\n')} }` : ''} }`, {}, parts.length * 2 + lparts.length * 2);
+  const lists = [...Object.values(d.reportData || {}), ...Object.values(d.characterData || {}).map(c => c && c.recentReports)];
+  if (lparts.length) console.log(`Raid leaders: ${leaders.map((n, i) => `${n} ${d.characterData && d.characterData['l' + i] ? '✓' : '(not found)'}`).join(', ')}`);
+  const cands = lists.flatMap(x => (x && x.data) || []).filter(r => r.startTime >= since - 864e5 && !found.has(r.code) && !index.rejected.includes(r.code));
+  if (!cands.length) return;
   for (const group of chunk([...new Map(cands.map(c => [c.code, c])).values()], 10)) {
     const r = await gql(`{ reportData { ${group.map((c, i) => `c${i}: report(code:${q(c.code)}) { masterData { actors(type:"Player") { name } } fights { encounterID kill } }`).join('\n')} } }`, {}, group.length * 2);
     group.forEach((c, i) => {
@@ -170,7 +179,7 @@ async function discover(found) {
       const overlap = names.filter(n => known.has(n)).length;
       const kills = rep ? rep.fights.filter(f => f.encounterID > 0 && f.kill).length : 0;
       if (overlap >= MIN_KNOWN && kills) { found.set(c.code, 'www.warcraftlogs.com'); console.log(`  found ${c.code}: ${overlap} Topform raiders, ${kills} kills`); }
-      else if (Date.now() - c.endTime > 864e5) index.rejected.push(c.code); // færdige logs uden Topform: aldrig igen
+      else if (overlap < 3 && Date.now() - c.endTime > 864e5) index.rejected.push(c.code); // færdige logs (næsten) uden Topform: aldrig igen
     });
   }
 }
