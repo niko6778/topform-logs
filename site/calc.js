@@ -361,5 +361,32 @@ function coach(me, tops, opt = {}) {
   return out;
 }
 
+// ---------- Spillerlisten (site/players.json) ----------
+// Navnene på roster-sidens Players-fane er tit korte ("Abe" for "Abe Mad", "Danvers" for "Danværs Forever").
+// Et navn parres med en character fra Topforms logs med samme class: helt ens navn > første ord ens > navnet begynder sådan (4+ tegn),
+// et af ordene er navnet, eller characterens første ord er en afkortet udgave af navnet.
+const looseName = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/æ/g, 'e').replace(/ø/g, 'o').replace(/å/g, 'a').replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim();
+// entries: [{ name, cls }], chars: [{ name, cls, kills }]. Svar: Map(listenavn → character-navn)
+function matchRoster(entries, chars) {
+  const out = new Map();
+  for (const e of entries) {
+    const want = looseName(e.name), flat = want.replace(/ /g, '');
+    if (!flat) continue;
+    let best = null, bestScore = 0;
+    for (const c of chars) {
+      if (e.cls && c.cls && e.cls !== c.cls) continue;
+      const have = looseName(c.name), hflat = have.replace(/ /g, '');
+      const words = have.split(' ');
+      const score = hflat === flat ? 3 : words[0] === want ? 2
+        : flat.length >= 4 && hflat.startsWith(flat) ? 1
+        : flat.length >= 4 && words.includes(want) ? 1                    // "^Traes^" → "Hun Traes"
+        : words[0].length >= 6 && flat.startsWith(words[0]) ? 1 : 0;     // "Dødensdiller" → "Dødensdill Ii" (navnet er afkortet i spillet)
+      if (score > bestScore || (score && score === bestScore && (c.kills || 0) > (best.kills || 0))) { best = c; bestScore = score; }
+    }
+    if (best) out.set(e.name, best.name);
+  }
+  return out;
+}
+
 // GitHub-jobbet (tools/fetch.mjs) bruger de samme udregninger
-if (typeof module !== 'undefined') module.exports = { summarize, gearInfo, tableAbilities };
+if (typeof module !== 'undefined') module.exports = { summarize, gearInfo, tableAbilities, matchRoster, looseName };

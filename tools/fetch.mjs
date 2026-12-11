@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-const { summarize } = createRequire(import.meta.url)('../site/calc.js');
+const { summarize, matchRoster, looseName } = createRequire(import.meta.url)('../site/calc.js');
 
 const OUT = process.argv[2] || 'data';
 const { WCL_ID, WCL_SECRET, LOGS_URL } = process.env;
@@ -121,17 +121,28 @@ async function playerTables(list, withEvents) {
 // ---------- 1. Find logs ----------
 // Topforms spillere: alle fra guildens egne raids (ikke de fremmede i pugs)
 const knownNames = () => new Set([...ROSTER, ...index.reports.filter(r => !r.pug).flatMap(r => Object.keys(r.chars || {}))]);
-// Spillerne fra Players-fanen på roster-siden (kun navne, offentlig liste i rosterets Firebase)
+// Spillerne fra Players-fanen på roster-siden: site/players.json (og rosterets offentlige Firebase-liste, hvis reglerne tillader det).
+// Korte navne ("Abe") parres med den rigtige character ("Abe Mad") fra guildens logs. Navne uden match slås kun op direkte,
+// hvis de ligner et WoW Forever-navn (to ord), ellers venter de til spilleren dukker op i en guild-log.
 const ROSTER_URL = 'https://pejsen-63f0d-default-rtdb.europe-west1.firebasedatabase.app/public/players.json';
 let ROSTER = new Set();
 async function loadRoster() {
+  let entries = [];
+  try { entries = JSON.parse(fs.readFileSync('site/players.json', 'utf8')).players || []; } catch (e) { console.log('Could not read site/players.json:', e.message); }
   try {
     const res = await fetch(ROSTER_URL, { signal: AbortSignal.timeout(15e3) });
-    if (!res.ok) throw new Error('HTTP ' + res.status + (res.status === 401 ? ' (the Firebase rules do not allow reading /public yet)' : ''));
-    const j = await res.json();
-    ROSTER = new Set(((j && j.names) || []).map(n => String(n).trim()).filter(Boolean));
-    console.log(`Players tab: ${ROSTER.size} players`);
-  } catch (e) { console.log('Could not read the Players tab list:', e.message); }
+    if (res.ok) { const j = await res.json(); for (const n of (j && j.names) || []) if (!entries.some(e => looseName(e.name) === looseName(n))) entries.push({ name: n }); }
+  } catch { /* valgfri */ }
+  const chars = new Map();
+  for (const r of index.reports.filter(r => !r.pug)) for (const [name, c] of Object.entries(r.chars || {})) {
+    const x = chars.get(name) || chars.set(name, { name, cls: c.cls, kills: 0 }).get(name);
+    x.kills += Object.keys(c.k || {}).length;
+  }
+  const m = matchRoster(entries, [...chars.values()]);
+  const direct = entries.filter(e => !m.has(e.name) && /^\p{L}+( \p{L}+)+$/u.test(String(e.name).trim())).map(e => String(e.name).trim());
+  ROSTER = new Set([...m.values(), ...direct]);
+  const waiting = entries.filter(e => !m.has(e.name) && !direct.includes(String(e.name).trim())).map(e => e.name);
+  console.log(`Players list: ${entries.length} players, ${m.size} matched to characters in the logs, ${direct.length} looked up by name` + (waiting.length ? `, waiting to be seen in a guild log: ${waiting.join(', ')}` : ''));
 }
 async function findLogs() {
   const found = new Map(index.reports.map(r => [r.code, r.host]));
