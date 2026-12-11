@@ -29,6 +29,9 @@ function delta(mine, top, { higherIsBetter = true, asPct = false, digits = 1, f 
   return `<span class="d ${good ? 'good' : 'bad'}">${txt}</span>`;
 }
 const valueCell = v => v == null || isNaN(v) || Math.abs(v) < 0.5 ? '<span class="muted">–</span>' : `<span class="${v > 0 ? 'gain' : 'ok-txt'}">${v > 0 ? '+' : '−'}${fmt(Math.abs(v))}</span>`;
+// Hvor sikre er tallene? Vises under hver overskrift, så folk ved hvad der er målt og hvad der er gættet.
+const SURE = { exact: ["Exact", "Taken straight from Warcraft Logs"], est: ["Estimate", "Calculated from the log – close, but not exact"], guess: ["Guess", "Worked out from patterns in the log – could be wrong"] };
+const how = (lvl, text) => `<p class="how"><span class="sure ${lvl}" title="${esc(SURE[lvl][1])}">${SURE[lvl][0]}</span> ${text}</p>`;
 const abilityIcon = a => a && a.icon ? `<img class="ab-icon" src="${esc(ICON(a.icon))}" alt="" loading="lazy">` : '<span class="ab-icon"></span>';
 const upCell = u => u == null ? '<span class="muted">–</span>' : `<span class="${u >= 0.9 ? 'ok-txt' : u >= 0.5 ? 'warn-txt' : 'bad-txt'}">${Math.round(u * 100)}%</span>`;
 
@@ -110,14 +113,14 @@ function viewPlayer(rep, A) {
   const advice = coach(me, tops, { unit, role });
   const top3 = advice.filter(a => a.value > 0).slice(0, 3);
   const gap = (avg(tops, s => s.perSec) || 0) - me.perSec;
-  const diffCard = `<div class="card"><h3>Biggest differences</h3>
+  const diffCard = `<div class="card"><h3>Biggest differences</h3>${how('exact', `Numbers come straight from Warcraft Logs. Their column is an average of only ${tops.length} players, so one unusual kill can move it.`)}
       <p class="small muted" style="margin:2px 0 10px">You against ${label[group].toLowerCase()} (${tops.length} players)${gap > 0 ? ` – they do <b>${fmt(gap)} more ${unit}</b>` : ''}. The green/red number shows how far you are from them.</p>
       <div class="diff-grid"><div class="table-wrap">${statTable}</div>
       <div>${top3.length ? `<h4>Where the ${unit} is</h4><ol class="quick">${top3.map(a => `<li>${abilityIcon(a)}<span><b>${esc(a.title)}</b></span><b class="gain">+${fmt(a.value)}</b></li>`).join('')}</ol>` : ''}
         ${me.stats && me.stats.crit ? `<p class="small muted">Your crit rating: ${me.stats.crit}. Hit rating is not in the logs, so hit is judged from how often your attacks missed (rows above and in the gear check).</p>` : ''}</div></div>
     </div>`;
 
-  const coachCard = `<div class="card"><h3>Rotation coach</h3>
+  const coachCard = `<div class="card"><h3>Rotation coach</h3>${how('est', `Worked out by comparing your casts with ${tops.length} players. It can't see fight jobs (kiting, interrupts, dispels, moving) – if a tip doesn't fit what you were asked to do, ignore it.`)}
       <p class="small muted" style="margin:2px 0 8px">What to change, spell by spell, based on what ${label[group].toLowerCase()} did on this boss. Most important first.</p>
       ${advice.length ? `<ol class="coach">${advice.map(a => `<li class="k-${a.kind}">${a.icon ? abilityIcon(a) : `<span class="ab-icon k-dot"></span>`}
         <div><b>${esc(a.title)}</b><p>${esc(a.text)}</p></div>${a.value > 0 ? `<span class="gain">+${fmt(a.value)} ${unit}</span>` : '<span></span>'}</li>`).join('')}</ol>`
@@ -145,7 +148,7 @@ function viewPlayer(rep, A) {
       <td class="num">${gain(r) > 0.5 ? `<span class="gain" title="${esc(gainTitle(r))}">+${fmt(gain(r))}</span>` : '<span class="muted">–</span>'}</td>
     </tr>`;
   const head = `<thead><tr><th>Spell</th><th class="num">${unit}</th><th class="num">Share</th><th class="num">Casts / min</th><th class="num">Crit</th>${showMiss ? '<th class="num">Missed</th>' : ''}<th class="num">Avg hit</th><th class="num">Avg crit</th><th class="num" title="${unit} you would gain by matching them on crit, misses and casts">You could gain</th></tr></thead>`;
-  const abilTable = `<div class="card"><h3>Every spell</h3>
+  const abilTable = `<div class="card"><h3>Every spell</h3>${how('exact', `Your and their numbers are exact. “You could gain” is an estimate: it assumes your spell would do as much as theirs if you matched them.`)}
       <p class="small muted" style="margin:2px 0 10px">Your number on top, theirs (average of ${tops.length}) below. Ranks of the same spell are counted together. “You could gain” = ${unit} if you matched them – hover it for where it comes from.</p>
       <div class="table-wrap"><table class="cmp spells">${head}<tbody>${main.map(row).join('')}</tbody></table></div>
       ${rare.length ? `<details class="rare"><summary class="small muted">Spells only a few of them use (${rare.length})</summary><div class="table-wrap"><table class="cmp spells">${head}<tbody>${rare.map(row).join('')}</tbody></table></div></details>` : ''}
@@ -153,7 +156,7 @@ function viewPlayer(rep, A) {
     </div>`;
 
   const auras = compareAuras(me, tops).filter(a => a.mine > 0.01 || a.top > 0.05);
-  const aurasCard = `<div class="card table-wrap"><h3>Consumables &amp; buffs</h3>
+  const aurasCard = `<div class="card table-wrap"><h3>Consumables &amp; buffs</h3>${how('exact', 'Uptime is exact. A buff can be missing because it wasn\'t available to you (world buffs, a class in the group), not only because you forgot it.')}
       <p class="small muted" style="margin-top:2px">Uptime during the fight, on you. Sorted by how much more they had it.</p>
       <table class="cmp"><thead><tr><th>Buff</th><th class="num">You</th><th class="num">Them</th><th class="num">Had it</th><th></th></tr></thead>
       <tbody>${auras.slice(0, 60).map(a => `<tr>
@@ -168,7 +171,7 @@ function viewPlayer(rep, A) {
       <table class="cmp"><thead><tr><th>Cast</th><th class="num">You</th><th class="num">Them</th><th class="num">Used by</th></tr></thead>
       <tbody>${castCompare.map(c => `<tr><td>${abilityIcon(c)} ${esc(c.name)}</td><td class="num">${c.mine}</td><td class="num">${fmt1(c.top)} ${delta(c.mine, c.top, { f: fmt1 })}</td><td class="num">${c.usedBy}/${tops.length}</td></tr>`).join('')}</tbody></table></div>` : '';
 
-  const whoCard = `<div class="card table-wrap"><h3>Who you're compared with</h3>
+  const whoCard = `<div class="card table-wrap"><h3>Who you're compared with</h3>${how(group === 'peers' ? 'est' : 'exact', group === 'peers' ? 'Players a bit above your ranking with similar item level and kill time – picked automatically, so they may have had a different job in their raid.' : 'The top-ranked players for your class and spec on this boss, straight from Warcraft Logs.')}
       <table><thead><tr><th class="num">World rank</th><th>Player</th><th class="num">${unit}</th><th class="num">Time</th><th class="num">Item level</th><th class="num">Active</th><th class="num">Crit</th><th></th></tr></thead>
       <tbody>${tops.map(t => `<tr><td class="num muted">#${t.rk.rank}</td><td><b>${esc(t.rk.name)}</b> <span class="muted small">${esc(t.rk.guild || '')}</span></td>
         <td class="num">${fmt(t.perSec)}</td><td class="num">${secs(t.dur * 1000)}</td><td class="num">${fmt1(t.gear && t.gear.ilvl || t.rk.il)}</td><td class="num">${pct(t.activePct)}</td><td class="num">${pct(t.critPct)}</td>
@@ -217,7 +220,7 @@ function gearCard(me, tops, who) {
   const tm = tops.length ? meanOrNull(tops.map(meleeMiss).filter(x => x != null)) : null, ts = tops.length ? meanOrNull(tops.map(spellMiss).filter(x => x != null)) : null;
   const hitLine = (label, mine, theirs) => (mine == null ? '' : `<li><b>${label}:</b> ${pct(mine)} of yours did not land${theirs != null ? `, theirs ${pct(theirs)}` : ''}. ${theirs != null && mine - theirs > 0.03 ? '<span class="bad-txt">You need more hit.</span>' : theirs != null ? '<span class="ok-txt">Fine.</span>' : ''}</li>`);
   const item = g => g ? `<span style="color:${QUALITY[g.q] || 'inherit'}">${esc(g.name || 'item ' + g.id)}</span> <span class="muted small">${g.il || ''}</span>` : '<span class="muted">–</span>';
-  return `<div class="card table-wrap"><h3>Gear check</h3>
+  return `<div class="card table-wrap"><h3>Gear check</h3>${how('exact', 'Items and enchants are exact. Hit: misses also include dodges, parries and resists, so a high number can be your position, not only missing hit rating.')}
     <p class="small muted" style="margin:2px 0 8px">Your item level ${fmt1(me.gear.ilvl)}${tops.length ? `, ${who} ${fmt1(meanOrNull(tops.map(t => t.gear && t.gear.ilvl).filter(Boolean)))}` : ''}. ${todo.length ? `<b class="bad-txt">${todo.length} thing${todo.length > 1 ? 's' : ''} to fix.</b>` : tops.length ? '<span class="ok-txt">Enchants look complete.</span>' : ''}</p>
     ${mm != null || sm != null ? `<h4>Hit</h4><ul class="hit">${hitLine('Melee / auto attacks', mm, tm)}${hitLine('Spells and abilities', sm, ts)}</ul>` : ''}
     <table class="cmp gear"><thead><tr><th>Slot</th><th>Your item</th><th>Your enchant</th>${tops.length ? '<th>Most used enchant</th><th class="num">Their ilvl</th>' : ''}<th></th></tr></thead>
@@ -291,10 +294,10 @@ function trinketTalentCard(me, tops, unit, who) {
     .filter(x => x.k >= need).sort((a, b) => b.k - a.k || b.perSec - a.perSec).slice(0, 8);
   const onlyMe = [...feats[0].values()].filter(f => !claimed.has(f.name) && !isConsume(f.name) && feats.slice(1).every(o => !o.has(f.name)) && (f.casts >= 2 || f.perSec >= 5 || f.up >= 0.1)).slice(0, 6);
   const hint = x => `<li>${abilityIcon(x)} <b>${esc(x.name)}</b> <span class="muted small">${x.k ? `${x.k} of ${tops.length} · ` : ''}${featText(x, unit)}</span></li>`;
-  return `<div class="card"><h3>Trinkets &amp; talents</h3>
+  return `<div class="card"><h3>Trinkets &amp; talents</h3>${how('guess', 'Which trinkets people wear is exact. What a trinket did, and which talents you are missing, is guessed from what shows in the log – a passive effect or an un-cast talent is invisible.')}
     <p class="small muted" style="margin:2px 0 10px">What you and ${who} wear on <b>this boss</b>. Trinket picks often change per boss (beasts, bleeds, undead, AoE …), so check each boss. “In the log” is what the trinket did here, found by matching who wears it.</p>
     ${tips.length ? `<ul class="notes">${tips.map(t => `<li>${t}</li>`).join('')}</ul>` : ''}
-    <div class="table-wrap"><table class="cmp spells trinkets"><thead><tr><th>Trinket</th><th>Worn by</th><th>In the log</th></tr></thead><tbody>${rows.map(tRow).join('')}</tbody></table></div>
+    <div class="table-wrap"><table class="cmp spells trinkets"><thead><tr><th>Trinket</th><th>Worn by</th><th>In the log <span class="sure guess" title="Matched by who wears it – could be wrong">guess</span></th></tr></thead><tbody>${rows.map(tRow).join('')}</tbody></table></div>
     <h4 style="margin-top:16px">Talents</h4>
     ${talLine}
     ${theyHave.length ? `<p class="small" style="margin-bottom:4px"><b>They use this, you never do</b> <span class="muted">– usually a talent you skipped (like Inner Focus), a racial or an item:</span></p><ul class="hints">${theyHave.map(hint).join('')}</ul>` : '<p class="small ok-txt">No spells or buffs that most of them use and you don\'t – your talents look similar.</p>'}
@@ -355,6 +358,7 @@ function timelineInner() {
   const zooms = [[20, 'First 20 s'], [60, 'First 60 s'], [0, 'Whole fight']];
   return `<div class="row"><h3>Cooldowns, downtime &amp; opener</h3><span class="spacer"></span>
       <div class="seg-mini">${zooms.map(([z, l]) => `<button class="${z === zoom ? 'on' : ''}" data-tlzoom="${z}">${l}</button>`).join('')}</div>
+    ${how("exact", "Every cast and its time is exact. Red pauses are an estimate: the log doesn't show cast times, so channels and the global cooldown are filled in from known spell lengths.")}
       ${others.length > 1 ? `<select data-change="tlwho" aria-label="Compare with">${others.map((o, i) => `<option value="${i}" ${i === who ? 'selected' : ''}>vs #${o.rk.rank} ${esc(o.rk.name)}</option>`).join('')}</select>` : ''}</div>
     <p class="small muted" style="margin:2px 0 4px">Real time, same scale for both, so you can compare pace directly. Each mark is a cast – hover for the time. Red = 2.5 s or more doing nothing (channels like Mind Flay and the global cooldown count as busy).${zoom ? ' “Every cast” shows your rotation in order.' : ' Zoom in to see every cast.'}</p>
     ${axis}${lane(me, myLen, 'You')}${other ? lane(other, otherLen, `#${other.rk.rank} ${other.rk.name}`) : ''}${opener}`;
@@ -383,7 +387,7 @@ const tMelee = (s, name) => { const t = s.targets.find(x => x.name === name); if
 function raidCompareCard(ours, rep, f, file) {
   const kills = ((file && file.kills) || []).filter(k => k.s);
   const head = `<div class="row"><h3>Strategy vs the fastest guilds</h3><span class="spacer"></span>
-    <select data-change="pickRaidBoss" aria-label="Boss">${rep.kills.map(k => `<option value="${k.id}" ${k.id === f.id ? 'selected' : ''}>${esc(k.name)}</option>`).join('')}</select></div>`;
+    <select data-change="pickRaidBoss" aria-label="Boss">${rep.kills.map(k => `<option value="${k.id}" ${k.id === f.id ? 'selected' : ''}>${esc(k.name)}</option>`).join('')}</select></div>${how("est", "Damage per enemy and setup are exact. Melee vs ranged is split by class and spec, and fewer guilds may be shown on bosses with few logged kills – a different strategy can also just be a different group.")}`;
   if (!ours) return `<div class="card">${head}<p class="muted">This kill is not analysed yet.</p></div>`;
   const me = raidStats(ours);
   if (!kills.length) return `<div class="card">${head}<p class="muted">The fastest kills of ${esc(f.name)} are in the queue. They are fetched after Topform's own fights – check back in an hour or two.</p></div>`;
@@ -524,7 +528,7 @@ function curveCard(me, tops, unit, who) {
     <path d="${path(avgRate)}" class="them"/><path d="${path(mine.rate)}" class="you"/>
     ${mine.rate.map((v, i) => `<circle cx="${x(i)}" cy="${y(v)}" r="3" class="you-dot"><title>${at(i)}–${at(i + 1)}: you ${fmt(v)}, them ${fmt(avgRate[i])} ${unit}</title></circle>`).join('')}
   </svg>`;
-  return `<div class="card"><h3>Through the fight</h3>
+  return `<div class="card"><h3>Through the fight</h3>${how('est', 'Estimated from when you cast: each cast counts with the spell\'s average value, so DoTs/HoTs count when cast, not when they tick, and short spikes are smoothed out. Use it for the shape, not exact numbers.')}
     <p class="small muted" style="margin:2px 0 8px">Rough ${unit} through the fight: <span class="you-key">you</span> and <span class="them-key">${esc(who)}</span> (their fights stretched to your length). Red = where you fall further behind than usual. Estimated from casts, so short spikes are smoothed out.</p>
     ${svg}<ul class="notes">${lines.map(l => `<li>${l}</li>`).join('')}</ul></div>`;
 }

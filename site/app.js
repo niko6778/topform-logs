@@ -172,7 +172,7 @@ function progressCard(p, parsed) {
   const bosses = new Map();
   for (const k of parsed) (bosses.get(k.f.enc) || bosses.set(k.f.enc, []).get(k.f.enc)).push(k);
   const rows = [...bosses.values()].filter(ks => ks.length);
-  return `<div class="card"><h3>Progress</h3><p class="small muted" style="margin:2px 0 8px">Every kill, oldest to the left. The line is the average of your last 5 kills. Click a dot to open that fight.</p>${svg}
+  return `<div class="card"><h3>Progress</h3>${how("exact", "Parses are exact from Warcraft Logs. Few kills make the trend line jumpy.")}<p class="small muted" style="margin:2px 0 8px">Every kill, oldest to the left. The line is the average of your last 5 kills. Click a dot to open that fight.</p>${svg}
     <div class="table-wrap"><table><thead><tr><th>Boss</th><th class="num">Kills</th><th class="num">First</th><th class="num">Latest</th><th class="num">Best</th><th class="num">Change</th><th class="num">${unitOf(rows[0][0])} first → latest</th></tr></thead><tbody>
     ${rows.map(ks => { const a = ks[0], z = ks[ks.length - 1], best = Math.max(...ks.map(k => k.p));
       return `<tr><td>${esc(a.f.name)}</td><td class="num">${ks.length}</td><td class="num">${parse(a.p)}</td><td class="num">${parse(z.p)}</td><td class="num">${parse(best)}</td>
@@ -206,7 +206,7 @@ async function fillTips(p, my) {
   const latest = got[0], gearTodo = latest.tops.length ? compareGear(latest.me, latest.tops).filter(r => r.todo) : [];
   const ilvls = got.map(r => r.me.gear && r.me.gear.ilvl).filter(Boolean);
   const act = got.map(r => r.me.activePct).filter(x => x != null);
-  box.innerHTML = `<div class="card"><h3>How to get better</h3>
+  box.innerHTML = `<div class="card"><h3>How to get better</h3>${how("est", "Tips that come back in several of your latest fights. Worked out from the log, so check they fit your job in the raid.")}
     ${compared.length ? `<p class="small muted" style="margin:2px 0 8px">Things that come up again and again in your last ${compared.length} compared kill${compared.length === 1 ? '' : 's'}, against players at your level (or the world top when those are not fetched yet).</p>` : ''}
     ${list.length ? `<ol class="coach">${list.map(t => `<li class="k-${t.kind}">${t.icon ? abilityIcon(t) : '<span class="ab-icon k-dot"></span>'}<div><b>${esc(t.title)}</b>
       <p>In ${t.n} of ${compared.length} fights (${[...new Set(t.fights.map(k => k.f.name))].slice(0, 3).map(esc).join(', ')}). Example: ${esc(tips.get(t.title).text)}</p></div>
@@ -320,6 +320,6 @@ async function fillRaidCompare(rep, bossId, my) {
 const guildTeam = t => !!(t.cfg || t.parent || t.cap === 40);
 function teamSections(card) {
   const guild = TEAMS.filter(guildTeam), other = TEAMS.filter(t => !guildTeam(t));
-  return (guild.length ? `<h2 class="section">Guild teams</h2><div class="teams">${guild.map(card).join('')}</div>` : '')
-    + (other.length ? `<h2 class="section">Pugs &amp; other raids</h2><p class="small muted" style="margin-top:-6px">Raids where most players are not on one of the guild teams.</p><div class="teams">${other.map(card).join('')}</div>` : '');
+  return (guild.length ? `<h2 class="section">Guild teams</h2>${how("est", "Team A and Team B are set by hand. Other names (AA, BB, C …) are guessed from who was in the raid, so a raid with many swaps can land on the wrong team.")}<div class="teams">${guild.map(card).join('')}</div>` : '')
+    + (other.length ? `<h2 class="section">Pugs &amp; other raids</h2>${how("est", "Raids where most players are not on a guild team. Topform players are recognised by name, so someone who changed name or plays an alt may be missed.")}<div class="teams">${other.map(card).join('')}</div>` : '');
 }

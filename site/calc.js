@@ -366,11 +366,11 @@ function coach(me, tops, opt = {}) {
 
   // 10. Stilstand: pauser uden casts
   if (me.ev && me.ev.length && tops.some(t => t.ev && t.ev.length)) {
-    const gapMs = ev => castGaps((ev || []).map(([timestamp]) => ({ timestamp })), { startTime: 0, endTime: 1e12 }).filter(g => g.to < 1e12).reduce((a, g) => a + g.len, 0);
-    const mine = gapMs(me.ev) / me.dur / 10; // procent
-    const theirs = mean(tops.filter(t => t.ev && t.ev.length).map(t => gapMs(t.ev) / t.dur / 10));
+    const gapMs = s => { const names = new Map((s.casts || []).map(c => [c.id, c.name])); return idleGaps(s.ev || [], null, id => names.get(id), s.dur * 1000, 2500).reduce((a, g) => a + g.len, 0); };
+    const mine = gapMs(me) / me.dur / 10; // procent
+    const theirs = mean(tops.filter(t => t.ev && t.ev.length).map(t => gapMs(t) / t.dur / 10));
     if (mine - theirs > 4) out.push({ kind: 'downtime', icon: '', title: 'Less time without casting',
-      text: `${mine.toFixed(0)}% of the fight you went 2.5 s or more without casting anything; them: ${theirs.toFixed(0)}%. Pre-cast while moving and keep a global cooldown rolling.`,
+      text: `${mine.toFixed(0)}% of the fight you went 2.5 s or more doing nothing (not casting, channeling or in a global cooldown); them: ${theirs.toFixed(0)}%. Pre-cast while moving and keep a global cooldown rolling.`,
       value: me.activePct != null ? me.perSec * (mine - theirs) / 100 : null });
   }
 
