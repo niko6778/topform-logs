@@ -1,0 +1,23 @@
+# Fejlfinding: viser formen på rigtige Warcraft Logs-data (kun offentlige logdata).
+name: Probe
+on:
+  workflow_dispatch:
+    inputs:
+      code:
+        description: Report code
+        default: 38ZKRTMJxpDQfmL2
+      fight:
+        description: Fight id
+        default: '6'
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - env:
+          WCL_ID: ${{ secrets.WCL_ID }}
+          WCL_SECRET: ${{ secrets.WCL_SECRET }}
+        run: node tools/probe.mjs "${{ inputs.code }}" "${{ inputs.fight }}"
