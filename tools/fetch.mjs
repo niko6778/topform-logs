@@ -34,10 +34,32 @@ async function login(host) {
   if (!res.ok) throw new Error(`Warcraft Logs login failed (HTTP ${res.status}) – check WCL_ID and WCL_SECRET`);
   token = (await res.json()).access_token;
 }
+// Ikke alle Warcraft Logs-sider har deres eget API. Første gang prøves sidens egen adresse og så de andre;
+// den der svarer huskes. (forever.warcraftlogs.com svarede 404 den 11/12-2026.)
+const API_CANDIDATES = ['www.warcraftlogs.com', 'classic.warcraftlogs.com', 'fresh.warcraftlogs.com', 'vanilla.warcraftlogs.com'];
+const apiHost = new Map();
 async function gql(host, query, variables) {
+  if (apiHost.has(host)) return gqlAt(apiHost.get(host), query, variables);
+  const tried = [];
+  for (const h of [host, ...API_CANDIDATES.filter(x => x !== host)]) {
+    try {
+      const d = await gqlAt(h, query, variables);
+      // Et svar uden rapporten betyder, at denne API-adresse ikke kender sidens logs
+      if (variables && variables.code && d.reportData && !d.reportData.report) { tried.push(h + ': no such report'); continue; }
+      if (h !== host) console.log(`  ${host} logs are read through ${h}`);
+      apiHost.set(host, h);
+      return d;
+    } catch (e) {
+      if (e instanceof OutOfPoints || !/^HTTP 404|no such report/.test(e.message)) throw e;
+      tried.push(`${h}: ${e.message}`);
+    }
+  }
+  throw new Error('no Warcraft Logs API knows this log (' + tried.join(', ') + ')');
+}
+async function gqlAt(host, query, variables) {
   if (Date.now() > END) throw new OutOfPoints('time is up, continuing in the next run');
   if (points && points.limitPerHour - points.pointsSpentThisHour < KEEP_POINTS) throw new OutOfPoints('API points used for this hour, continuing in the next run');
-  if (!token) await login(host);
+  if (!token) await login('www.warcraftlogs.com');
   for (let attempt = 0; ; attempt++) {
     const res = await fetch(`https://${host}/api/v2/client`, {
       method: 'POST',
