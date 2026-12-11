@@ -289,3 +289,8 @@ details summary { cursor: pointer; padding: 6px 0; }
 .curve .night { stroke: var(--line-2); stroke-dasharray: 3 3; }
 .curve .avg { fill: none; stroke: var(--accent); stroke-width: 2; opacity: .8; }
 .curve circle { stroke: var(--card); stroke-width: 1.5; cursor: pointer; }
+/* Raid-strats */
+.notes { margin: 0 0 14px; padding-left: 18px; }
+.notes li { margin: 5px 0; }
+.split { display: inline-block; width: 70px; height: 7px; border-radius: 4px; background: var(--info-bg); vertical-align: middle; overflow: hidden; }
+.split i { display: block; height: 100%; background: var(--warn); }

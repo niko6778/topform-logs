@@ -25,7 +25,7 @@ const DISCOVER_DAYS = 21;      // hvor langt tilbage vi leder efter uploadernes 
 const MIN_KNOWN = 6;           // så mange kendte Topform-raiders skal være med, før en log tælles med
 const END = Date.now() + 55 * 60e3; // én omgang; jobbet venter selv på nye point og kører en ny omgang
 
-for (const d of ['', 'fights', 'tops', 'peers']) fs.mkdirSync(path.join(OUT, d), { recursive: true });
+for (const d of ['', 'fights', 'tops', 'peers', 'raids']) fs.mkdirSync(path.join(OUT, d), { recursive: true });
 const read = (f, def) => { try { return JSON.parse(fs.readFileSync(path.join(OUT, f), 'utf8')); } catch { return def; } };
 const compact = (k, v) => (typeof v === 'number' && !Number.isInteger(v) ? Math.round(v * 1e4) / 1e4 : v);
 const write = (f, o) => fs.writeFileSync(path.join(OUT, f), JSON.stringify(o, compact));
@@ -213,16 +213,87 @@ async function updateReport(host, code) {
   if (rk) { put(rk.dps, ['dps', 'tanks']); put(rk.hps, ['healers']); }
 }
 
+// ---------- Raid-overblik: hele raidet på ét kill (bruges til at sammenligne strats med de hurtigste guilds) ----------
+const MELEE = (cls, spec) => /Warrior|Rogue|DeathKnight/.test(cls) || (cls === 'Paladin' && /Retri/.test(spec)) || (cls === 'Shaman' && /Enhance/.test(spec)) || (cls === 'Druid' && /Feral|Guardian|Bear|Cat/.test(spec));
+const raidRole = d => (d.role === 'tanks' ? 'tank' : d.role === 'healers' ? 'healer' : MELEE(d.type, specOf(d)) ? 'melee' : 'ranged');
+async function raidSummary(code, fight, sh) {
+  const f = `fightIDs:[${fight.id}], startTime:${fight.startTime}, endTime:${fight.endTime}`;
+  const need = [
+    !sh.pd && `pd: playerDetails(${f})`, !sh.dall && `dall: table(dataType:DamageDone, ${f})`, !sh.hall && `hall: table(dataType:Healing, ${f})`,
+    !sh.deaths && `deaths: table(dataType:Deaths, ${f})`, `taken: table(dataType:DamageTaken, ${f})`, `tgt: table(dataType:DamageDone, ${f}, viewBy:Target)`,
+  ].filter(Boolean);
+  const more = (await gql(`query($c:String) { reportData { report(code:$c) { ${need.join('\n')} } } }`, { c: code }, need.length + 2)).reportData.report;
+  sh = { ...sh, ...more };
+  const dur = Math.max(1, (fight.endTime - fight.startTime) / 1000);
+  const det = new Map(detailList(sh.pd).map(d => [d.id, d]));
+  const dmg = new Map((data(sh.dall).entries || []).map(e => [e.id, e])), heal = new Map((data(sh.hall).entries || []).map(e => [e.id, e]));
+  const players = [...det.values()].map(d => {
+    const e = dmg.get(d.id) || {}, h = heal.get(d.id) || {};
+    return { n: d.name, cls: d.type, spec: specOf(d), role: raidRole(d), dps: Math.round((e.total || 0) / dur), hps: Math.round((h.total || 0) / dur), il: e.itemLevel || h.itemLevel || null };
+  });
+  // Skade pr. fjende, delt på melee / ranged / tanks (én tabel pr. gruppe, filtreret på spillernes ID)
+  const groupIds = r => [...det.values()].filter(d => raidRole(d) === r).map(d => d.id);
+  const roles = ['melee', 'ranged', 'tank'].filter(r => groupIds(r).length);
+  const split = roles.length ? await attempt('damage per enemy by role', () => gql(`query($c:String) { reportData { report(code:$c) {
+      ${roles.map(r => `${r}: table(dataType:DamageDone, ${f}, viewBy:Target, filterExpression:${q(`source.id in (${groupIds(r).join(',')})`)})`).join('\n')} } } }`, { c: code }, roles.length + 1)) : null;
+  const byName = t => { const m = new Map(); for (const e of data(t).entries || []) m.set(e.name, (m.get(e.name) || 0) + (e.total || 0)); return m; };
+  const all = byName(sh.tgt), parts = Object.fromEntries(roles.map(r => [r, split ? byName(split.reportData.report[r]) : new Map()]));
+  const totalDmg = [...all.values()].reduce((a, b) => a + b, 0) || 1;
+  const targets = [...all].sort((a, b) => b[1] - a[1]).filter(([, v]) => v / totalDmg >= 0.005).slice(0, 14)
+    .map(([name, total]) => ({ name, total: Math.round(total), ...Object.fromEntries(roles.map(r => [r, Math.round(parts[r].get(name) || 0)])) }));
+  const deaths = (data(sh.deaths).entries || []).map(e => ({ n: e.name, t: Math.round(((e.timestamp || 0) - fight.startTime) / 1000), by: e.killingBlow && e.killingBlow.name }));
+  const taken = (data(sh.taken).entries || []).reduce((a, e) => a + (e.total || 0), 0);
+  return { dur, players, targets, split: !!split, deaths, takenPerSec: Math.round(taken / dur) };
+}
+
+// De hurtigste kills i verden på samme boss (samme størrelse og sværhedsgrad), én pr. guild
+const RAIDS_N = 5, RAIDS_MS = 7 * 864e5;
+const raidKey = f => `${f.enc}-${f.size || 0}-${f.diff || 0}`;
+async function updateRaidTops(fight) {
+  const file = `raids/${raidKey(fight)}.json`;
+  const cur = read(file, null);
+  if (cur && cur.done && Date.now() - cur.at < RAIDS_MS) return;
+  const d = await gql(`query($id:Int,$size:Int,$diff:Int) { worldData { encounter(id:$id) { fightRankings(metric:speed, size:$size, difficulty:$diff, page:1) } } }`,
+    { id: fight.enc, size: fight.size || null, diff: fight.diff || null }, 3);
+  const fr = d.worldData.encounter && d.worldData.encounter.fightRankings;
+  if (fr && fr.error) throw new Error(fr.error);
+  const seen = new Set(), picks = [];
+  ((fr && fr.rankings) || []).forEach((r, i) => {
+    const g = (r.guild && r.guild.name) || r.name || '?';
+    if (!r.report || !r.report.code || seen.has(g) || picks.length >= RAIDS_N || /^topform$/i.test(g)) return;
+    seen.add(g); picks.push({ rank: i + 1, guild: g, server: r.server && r.server.name, duration: r.duration, code: r.report.code, fightID: r.report.fightID });
+  });
+  const old = new Map(((cur && cur.kills) || []).map(k => [`${k.code}/${k.fightID}`, k]));
+  const kills = [];
+  try {
+    for (const p of picks) {
+      const known = old.get(`${p.code}/${p.fightID}`);
+      if (known) { kills.push({ ...known, rank: p.rank }); continue; }
+      const got = await attempt(`raid of ${p.guild}`, async () => {
+        const r = (await gql(`query($c:String) { reportData { report(code:$c) { fights(fightIDs:[${p.fightID}]) { id startTime endTime size } } } }`, { c: p.code }, 2)).reportData.report;
+        const fight2 = r && r.fights && r.fights[0];
+        return fight2 ? raidSummary(p.code, fight2, {}) : null;
+      });
+      if (got) kills.push({ ...p, s: got });
+    }
+  } finally {
+    write(file, { v: 1, at: Date.now(), done: kills.length >= picks.length, name: fight.name, kills });
+  }
+  console.log(`  fastest guilds on ${fight.name}: ${kills.length}`);
+}
+
 // ---------- 3. Hver spiller i hvert kill ----------
 async function updateFight(rep, fight) {
   const file = `fights/${rep.code}-${fight.id}.json`;
   const cur = read(file, { players: {} });
-  if (cur.done && cur.v === 2) return cur;
+  if (cur.done && cur.v === 2 && cur.raid) return cur;
   if (cur.v !== 2) { cur.players = {}; cur.v = 2; delete cur.done; }
   const f = `fightIDs:[${fight.id}], startTime:${fight.startTime}, endTime:${fight.endTime}`;
   const sh = (await gql(`query($c:String) { reportData { report(code:$c) {
       pd: playerDetails(${f}, includeCombatantInfo:true)
       dall: table(dataType:DamageDone, ${f}) hall: table(dataType:Healing, ${f}) deaths: table(dataType:Deaths, ${f}) } } }`, { c: rep.code }, 7)).reportData.report;
+  if (!cur.raid) { cur.raid = await attempt('raid overview', () => raidSummary(rep.code, fight, sh)); write(file, cur); }
+  if (cur.done) return cur;
   const list = detailList(sh.pd).filter(d => !cur.players[d.name]);
   const deaths = data(sh.deaths).entries || [];
   try {
@@ -347,6 +418,9 @@ if (!WCL_ID || !WCL_SECRET) {
       const k = rep.chars[name] && rep.chars[name].k[fight.id];
       if (k && k.r) { const pk = key + '-b' + band(k); if (!peers.has(pk)) peers.set(pk, [fight, p, k, p.s]); }
     }
+    // De hurtigste guilds på hver boss (raid-strats)
+    const bossKeys = new Map(fights.map(([, fight]) => [raidKey(fight), fight]));
+    for (const fight of bossKeys.values()) await attempt('fastest guilds on ' + fight.name, () => updateRaidTops(fight));
     const age = f => (read(f, null) || { at: 0 }).at;
     const fresh = (f, ms) => { const x = read(f, null); return x && x.v === 2 && x.done && Date.now() - x.at < ms; };
     status.queue = { world: [...world.keys()].filter(k => !fresh(`tops/${k}.json`, WORLD_MS)).length, peers: [...peers.keys()].filter(k => !fresh(`peers/${k}.json`, PEER_MS)).length };

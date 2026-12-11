@@ -243,3 +243,95 @@ function timelineCard(me, best, fight) {
     ${best ? lane(best, best.dur * 1000, `#${best.rk.rank} ${best.rk.name}`) : ''}
   </div>`;
 }
+
+// ---------- Raid-strats: hele raidet mod de hurtigste guilds på samme boss ----------
+const ROLE_NAME = { tank: 'Tanks', healer: 'Healers', melee: 'Melee', ranged: 'Ranged' };
+function raidStats(s) {
+  const by = r => s.players.filter(p => p.role === r);
+  const dps = s.players.reduce((a, p) => a + p.dps, 0), hps = s.players.reduce((a, p) => a + p.hps, 0);
+  const il = s.players.map(p => p.il).filter(Boolean);
+  const bossT = s.targets[0];
+  const total = s.targets.reduce((a, t) => a + t.total, 0) || 1;
+  return {
+    dur: s.dur, dps, hps, il: il.length ? mean(il) : null,
+    n: s.players.length, tank: by('tank').length, healer: by('healer').length, melee: by('melee').length, ranged: by('ranged').length,
+    meleeDps: by('melee').reduce((a, p) => a + p.dps, 0) + by('tank').reduce((a, p) => a + p.dps, 0), rangedDps: by('ranged').reduce((a, p) => a + p.dps, 0),
+    deaths: s.deaths.length, firstDeath: s.deaths.length ? Math.min(...s.deaths.map(d => d.t)) : null, taken: s.takenPerSec,
+    bossShare: bossT ? bossT.total / total : null,
+  };
+}
+// Andel af skaden på en fjende, og hvor meget af den der kom fra melee (inkl. tanks)
+const tShare = (s, name) => { const total = s.targets.reduce((a, t) => a + t.total, 0) || 1; const t = s.targets.find(x => x.name === name); return t ? t.total / total : 0; };
+const tMelee = (s, name) => { const t = s.targets.find(x => x.name === name); if (!t || !s.split) return null; const known = (t.melee || 0) + (t.ranged || 0) + (t.tank || 0); return known ? ((t.melee || 0) + (t.tank || 0)) / known : null; };
+
+function raidCompareCard(ours, rep, f, file) {
+  const kills = ((file && file.kills) || []).filter(k => k.s);
+  const head = `<div class="row"><h3>Strategy vs the fastest guilds</h3><span class="spacer"></span>
+    <select data-change="pickRaidBoss" aria-label="Boss">${rep.kills.map(k => `<option value="${k.id}" ${k.id === f.id ? 'selected' : ''}>${esc(k.name)}</option>`).join('')}</select></div>`;
+  if (!ours) return `<div class="card">${head}<p class="muted">This kill is not analysed yet.</p></div>`;
+  const me = raidStats(ours);
+  if (!kills.length) return `<div class="card">${head}<p class="muted">The fastest kills of ${esc(f.name)} are in the queue. They are fetched after Topform's own fights – check back in an hour or two.</p></div>`;
+  const them = kills.map(k => ({ k, st: raidStats(k.s) }));
+  const avg = key => mean(them.map(x => x.st[key]).filter(v => v != null));
+  const rows = [
+    ['Kill time', 'dur', v => secs(v * 1000), false],
+    ['Raid DPS', 'dps', fmt, true], ['Raid HPS', 'hps', fmt, null],
+    ['Average item level', 'il', fmt1, true],
+    ['Tanks', 'tank', fmt1, null], ['Healers', 'healer', fmt1, null], ['Melee', 'melee', fmt1, null], ['Ranged', 'ranged', fmt1, null],
+    ['DPS from melee + tanks', 'meleeDps', fmt, true], ['DPS from ranged', 'rangedDps', fmt, true],
+    ['Damage on the boss itself', 'bossShare', v => pct(v, 0), null],
+    ['Deaths', 'deaths', fmt1, false], ['First death', 'firstDeath', v => (v == null ? 'none' : secs(v * 1000)), true],
+    ['Damage taken / s', 'taken', fmt, false],
+  ];
+  const cell = (v, show) => (v == null ? '<span class="muted">–</span>' : show(v));
+  const table = `<div class="table-wrap"><table class="vs"><thead><tr><th></th><th class="num">Topform</th><th class="num hl">Fastest ${them.length} avg</th>
+      ${them.map(x => `<th class="num" title="${esc(x.k.server || '')}">#${x.k.rank} ${esc(x.k.guild.length > 14 ? x.k.guild.slice(0, 13) + '…' : x.k.guild)}</th>`).join('')}</tr></thead><tbody>
+    ${rows.map(([name, key, show, hib]) => { const a = avg(key);
+      return `<tr><td>${esc(name)}</td><td class="num"><b>${cell(me[key], show)}</b> ${hib == null || me[key] == null ? '' : delta(me[key], a, { higherIsBetter: hib, f: key === 'dur' || key === 'firstDeath' ? v => secs(v * 1000) : key === 'bossShare' ? null : show, asPct: key === 'bossShare' })}</td>
+        <td class="num hl">${cell(a, show)}</td>${them.map(x => `<td class="num">${cell(x.st[key], show)}</td>`).join('')}</tr>`; }).join('')}
+    </tbody></table></div>`;
+
+  // Fjender: hvor lægger de skaden, og med hvem?
+  const names = [...new Set([...ours.targets.map(t => t.name), ...kills.flatMap(k => k.s.targets.map(t => t.name))])];
+  const trows = names.map(name => ({ name, mine: tShare(ours, name), top: mean(kills.map(k => tShare(k.s, name))), have: kills.filter(k => tShare(k.s, name) > 0).length,
+    myMelee: tMelee(ours, name), topMelee: meanOrNull(kills.map(k => tMelee(k.s, name)).filter(v => v != null)) }))
+    .filter(r => r.mine >= 0.01 || r.top >= 0.01).sort((a, b) => Math.max(b.mine, b.top) - Math.max(a.mine, a.top)).slice(0, 12);
+  const bar = v => (v == null ? '<span class="muted">–</span>' : `<span class="split"><i style="width:${Math.round(v * 100)}%"></i></span> ${pct(v, 0)}`);
+  const targets = `<h4>Where the damage goes</h4>
+    <p class="small muted" style="margin-top:0">Share of all damage done on each enemy, and how much of that came from melee and tanks (the rest is ranged).</p>
+    <div class="table-wrap"><table class="cmp"><thead><tr><th>Enemy</th><th class="num">Topform</th><th class="num">Fastest</th><th>Melee share, Topform</th><th>Melee share, fastest</th></tr></thead><tbody>
+    ${trows.map(r => `<tr><td>${esc(r.name)}${r.have < Math.ceil(kills.length / 2) && r.mine > 0.01 ? ' <span class="pill">not killed by most</span>' : ''}</td>
+      <td class="num">${pct(r.mine, 1)}</td><td class="num">${pct(r.top, 1)} ${delta(r.mine, r.top, { asPct: true, higherIsBetter: r.top > r.mine ? true : false })}</td>
+      <td>${bar(r.myMelee)}</td><td>${bar(r.topMelee)}</td></tr>`).join('')}</tbody></table></div>`;
+
+  // Klasser
+  const classes = [...new Set([...ours.players, ...kills.flatMap(k => k.s.players)].map(p => `${p.spec} ${p.cls}`))];
+  const ccount = (s, c) => s.players.filter(p => `${p.spec} ${p.cls}` === c).length;
+  const crows = classes.map(c => ({ c, cls: c.split(' ').pop(), mine: ccount(ours, c), top: mean(kills.map(k => ccount(k.s, c))) })).filter(r => r.mine || r.top >= 0.4)
+    .sort((a, b) => b.top - a.top || b.mine - a.mine);
+  const comp = `<h4>Raid setup</h4><div class="table-wrap"><table class="cmp"><thead><tr><th>Spec</th><th class="num">Topform</th><th class="num">Fastest avg</th><th></th></tr></thead><tbody>
+    ${crows.map(r => `<tr><td><span class="cls-dot" style="--cls:${CLASS_COLOR[r.cls] || '#888'}"></span>${esc(r.c)}</td><td class="num">${r.mine}</td><td class="num">${fmt1(r.top)}</td>
+      <td>${r.top - r.mine >= 1 ? `<span class="pill warn">they bring ${fmt1(r.top - r.mine)} more</span>` : r.mine - r.top >= 1.5 ? `<span class="pill">you bring ${fmt1(r.mine - r.top)} more</span>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
+
+  // Konklusioner i klar tekst
+  const notes = [];
+  const a = k => avg(k);
+  if (me.dur - a('dur') > 15) notes.push(`They kill it <b>${secs((me.dur - a('dur')) * 1000)}</b> faster (${secs(a('dur') * 1000)} vs ${secs(me.dur * 1000)}), with ${fmt(a('dps') - me.dps)} more raid DPS.`);
+  if (a('melee') - me.melee >= 1.5) notes.push(`They bring <b>${fmt1(a('melee') - me.melee)} more melee</b> (${fmt1(a('melee'))} vs ${me.melee}) and ${fmt1(a('ranged'))} ranged vs your ${me.ranged}.`);
+  else if (a('ranged') - me.ranged >= 1.5) notes.push(`They bring <b>${fmt1(a('ranged') - me.ranged)} more ranged</b> (${fmt1(a('ranged'))} vs ${me.ranged}).`);
+  if (me.healer - a('healer') >= 1) notes.push(`You run ${me.healer} healers, they run ${fmt1(a('healer'))}. Fewer healers means more DPS – their raid takes ${fmt(a('taken'))} damage a second, yours ${fmt(me.taken)}.`);
+  for (const r of trows) {
+    if (r.topMelee != null && r.myMelee != null && r.topMelee - r.myMelee > 0.2 && r.top > 0.03) notes.push(`<b>${esc(r.name)}</b>: ${pct(r.topMelee, 0)} of their damage on it is melee, yours ${pct(r.myMelee, 0)}. They send melee onto it.`);
+    else if (r.topMelee != null && r.myMelee != null && r.myMelee - r.topMelee > 0.2 && r.top > 0.03) notes.push(`<b>${esc(r.name)}</b>: they kill it mostly with ranged (${pct(1 - r.topMelee, 0)}), yours is ${pct(1 - r.myMelee, 0)} ranged.`);
+    if (r.mine - r.top > 0.05) notes.push(`You put ${pct(r.mine, 0)} of your damage into <b>${esc(r.name)}</b>, they only ${pct(r.top, 0)}` + (r.have < kills.length ? ` (${kills.length - r.have} of ${kills.length} skip it).` : '.'));
+    else if (r.top - r.mine > 0.05) notes.push(`They put ${pct(r.top, 0)} of their damage into <b>${esc(r.name)}</b>, you ${pct(r.mine, 0)}.`);
+  }
+  if (me.deaths - a('deaths') >= 1.5) notes.push(`You had <b>${me.deaths} deaths</b>, they ${fmt1(a('deaths'))}.` + (me.firstDeath != null ? ` First death after ${secs(me.firstDeath * 1000)}.` : ''));
+  for (const c of crows.filter(r => r.top - r.mine >= 1.5).slice(0, 2)) notes.push(`Most of them bring ${fmt1(c.top)} ${esc(c.c)}s, you ${c.mine}.`);
+
+  return `<div class="card">${head}
+    <p class="small muted" style="margin:2px 0 10px">Your ${esc(f.name)} kill against the ${kills.length} fastest ${esc(f.name)} kills in the world (one per guild, same raid size).</p>
+    ${notes.length ? `<ul class="notes">${notes.slice(0, 8).map(n => `<li>${n}</li>`).join('')}</ul>` : '<p class="ok-txt">Your setup and damage spread look like theirs.</p>'}
+    ${table}${targets}${comp}
+    <p class="small muted">Their logs: ${kills.map(k => `<a href="https://www.warcraftlogs.com/reports/${esc(k.code)}#fight=${k.fightID}" target="_blank" rel="noopener">${esc(k.guild)} ↗</a>`).join(' · ')}</p></div>`;
+}

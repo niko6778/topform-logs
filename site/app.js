@@ -199,7 +199,8 @@ function viewRaid(rep) {
     <div class="card table-wrap">${rows.length ? `<table class="raid-table"><thead><tr><th>Raider</th><th class="num">Avg</th>${rep.kills.map(f => `<th class="num" title="${esc(f.name)}">${esc(f.name.length > 14 ? f.name.slice(0, 13) + '…' : f.name)}</th>`).join('')}</tr></thead><tbody>
       ${rows.map(r => { const head = r.role !== last ? `<tr class="group"><td colspan="${2 + rep.kills.length}">${title[r.role]}</td></tr>` : ''; last = r.role;
         return head + `<tr><td><a class="plain" href="${link({ p: r.name })}">${nameTag(r)}</a></td><td class="num">${parse(r.avg)}</td>${r.ks.map((k, i) => `<td class="num">${k ? `<a class="parse" href="${link({ p: r.name, r: rep.code, f: rep.kills[i].id })}">${parse(k.p)}</a>` : ''}</td>`).join('')}</tr>`; }).join('')}
-      </tbody></table>` : '<p class="empty">No boss kills in this raid.</p>'}</div>`;
+      </tbody></table>` : '<p class="empty">No boss kills in this raid.</p>'}</div>
+    <div id="raidcmp"></div>`;
 }
 
 // Skal være magen til topKey i tools/fetch.mjs
@@ -248,11 +249,11 @@ async function route() {
   try {
     if (p && f) { if (!v.querySelector('.seg')) v.innerHTML = '<p class="empty">Loading…</p>'; html = await viewBoss(p, rep, f, h.get('c')); }
     else if (p) { html = viewRaider(p); after = () => fillTips(p, my); }
-    else if (rep) html = viewRaid(rep);
+    else if (rep) { html = viewRaid(rep); after = () => fillRaidCompare(rep, +h.get('b'), my); }
     else html = (h.get('p') ? `<p class="empty">No raider called “${esc(h.get('p'))}” in Topform's logs.</p>` : '') + viewHome();
   } catch (e) { console.error(e); html = '<p class="empty">Could not load this page. Check your connection and reload.</p>'; }
   if (my !== seq) return;
-  const sameBoss = location.hash.replace(/&?c=\w+/, '') === lastHash.replace(/&?c=\w+/, '');
+  const sameBoss = location.hash.replace(/&?[cb]=\w+/, '') === lastHash.replace(/&?[cb]=\w+/, '');
   v.innerHTML = html; if (!sameBoss) window.scrollTo(0, 0);
   if (after) after();
   lastHash = location.hash;
@@ -268,8 +269,17 @@ document.addEventListener('click', e => {
   if (g && !g.disabled) { e.preventDefault(); const h = new URLSearchParams(location.hash.slice(1)); h.set('c', g.dataset.group); location.hash = h; return; }
   if (e.target.closest('[data-act="share"]')) { e.preventDefault(); share(); }
 });
-document.addEventListener('change', e => { if (e.target.dataset.change === 'pickFight') { const h = new URLSearchParams(location.hash.slice(1)); h.set('f', e.target.value); location.hash = h; } });
+document.addEventListener('change', e => { if (e.target.dataset.change === 'pickRaidBoss') { const h = new URLSearchParams(location.hash.slice(1)); h.set('b', e.target.value); location.hash = h; return; } if (e.target.dataset.change === 'pickFight') { const h = new URLSearchParams(location.hash.slice(1)); h.set('f', e.target.value); location.hash = h; } });
 $('theme').addEventListener('click', () => { const r = document.documentElement; r.dataset.theme = r.dataset.theme === 'dark' ? 'light' : 'dark'; localStorage.setItem('topform.theme', r.dataset.theme); });
 document.documentElement.dataset.theme = localStorage.getItem('topform.theme') || 'dark';
 wireSearch($('top-search'));
 getJson('index.json').then(i => { if (i) IDX = i; buildPlayers(); buildTeams(); return route(); }).catch(() => { $('view').innerHTML = '<p class="empty">Could not load the raids. Reload the page to try again.</p>'; });
+
+// Raid-siden: strats mod de hurtigste guilds på den valgte boss
+async function fillRaidCompare(rep, bossId, my) {
+  const box = $('raidcmp'); if (!box || !rep.kills.length) return;
+  const f = rep.kills.find(k => k.id === bossId) || rep.kills[rep.kills.length - 1];
+  const [fight, file] = await Promise.all([getJson(`fights/${rep.code}-${f.id}.json`).catch(() => null), getJson(`raids/${f.enc}-${f.size || 0}-${f.diff || 0}.json`).catch(() => null)]);
+  if (my !== seq) return;
+  box.innerHTML = raidCompareCard(fight && fight.raid, rep, f, file);
+}
