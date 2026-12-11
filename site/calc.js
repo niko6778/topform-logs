@@ -149,14 +149,14 @@ function compareAbilities(me, tops) {
 // Buffs/consumes: hvad har de andre oppe, som du ikke har?
 function compareAuras(me, tops) {
   const ids = new Map();
-  for (const a of me.auras) ids.set(a.id, a);
-  for (const t of tops) for (const a of t.auras) if (!ids.has(a.id)) ids.set(a.id, a);
+  for (const a of me.auras) ids.set(a.name, a); // på navn, så ranks med hvert sit ID tælles som én
+  for (const t of tops) for (const a of t.auras) if (!ids.has(a.name)) ids.set(a.name, a);
   const rows = [];
-  for (const [id, a] of ids) {
-    const mine = me.auras.find(x => x.id === id);
-    const theirs = tops.map(t => t.auras.find(x => x.id === id));
+  for (const [name, a] of ids) {
+    const mine = me.auras.find(x => x.name === name);
+    const theirs = tops.map(t => t.auras.find(x => x.name === name));
     rows.push({
-      id, name: a.name, icon: a.icon,
+      id: a.id, name: a.name, icon: a.icon,
       mine: mine ? mine.uptime : 0,
       top: mean(theirs.map(x => x ? x.uptime : 0)),
       haveCount: theirs.filter(x => x && x.uptime > 0.05).length, of: tops.length,
@@ -359,6 +359,46 @@ function coach(me, tops, opt = {}) {
   }
   out.sort((x, y) => (y.value || 0) - (x.value || 0));
   return out;
+}
+
+// ---------- Ranks: samme spell med flere ranks (Regrowth rank 5, 6, 7 …) lægges sammen til én ----------
+function mergeRanks(s) {
+  const nameOf = new Map();
+  for (const a of [...(s.casts || []), ...(s.abil || [])]) if (a.id != null && !String(a.key || '').startsWith('pet:')) nameOf.set(a.id, a.name);
+  for (const [id, v] of Object.entries(s.names || {})) if (!nameOf.has(+id)) nameOf.set(+id, Array.isArray(v) ? v[0] : v.name);
+  // Ét fast ID pr. navn: det der castes mest (ellers det med mest skade/healing)
+  const canon = new Map(), weight = new Map();
+  const vote = (name, id, w) => { if (w > (weight.get(name) || -1)) { weight.set(name, w); canon.set(name, id); } };
+  for (const c of s.casts || []) vote(c.name, c.id, 1e9 + c.count);
+  for (const a of s.abil || []) if (!String(a.key || '').startsWith('pet:')) vote(a.name, a.id, a.uses || a.total / 1e9);
+  const canonId = id => { const n = nameOf.get(id); return n != null && canon.has(n) ? canon.get(n) : id; };
+  // Evner
+  const groups = new Map();
+  for (const a of s.abil || []) { const k = (String(a.key || '').startsWith('pet:') ? 'pet:' : '') + a.name; (groups.get(k) || groups.set(k, []).get(k)).push(a); }
+  const SUM = ['total', 'overheal', 'uses', 'landed', 'hits', 'ticks', 'crits', 'misses', 'glancing', 'crushing', 'partialResist', 'blocked'];
+  const abil = [...groups].map(([k, xs]) => {
+    const main = xs.slice().sort((a, b) => (b.uses || 0) - (a.uses || 0) || b.total - a.total)[0];
+    const m = { ...main, key: k, id: k.startsWith('pet:') ? main.id : canonId(main.id), missBy: {} };
+    if (xs.length > 1) {
+      for (const f of SUM) m[f] = xs.reduce((a, x) => a + (x[f] || 0), 0);
+      for (const x of xs) for (const [t, v] of Object.entries(x.missBy || {})) m.missBy[t] = (m.missBy[t] || 0) + v;
+      const normal = x => Math.max(0, (x.landed || 0) - (x.crits || 0));
+      const nN = xs.reduce((a, x) => a + normal(x), 0), nC = xs.reduce((a, x) => a + (x.crits || 0), 0);
+      m.avgNormal = nN ? xs.reduce((a, x) => a + (x.avgNormal || 0) * normal(x), 0) / nN : main.avgNormal;
+      m.avgCrit = nC ? xs.reduce((a, x) => a + (x.avgCrit || 0) * (x.crits || 0), 0) / nC : null;
+      m.avgAll = m.landed ? m.total / m.landed : 0;
+      m.critPct = m.landed ? m.crits / m.landed : 0;
+      m.missPct = m.misses ? m.misses / Math.max(m.uses, m.hits + m.misses, 1) : 0;
+    } else m.missBy = { ...(main.missBy || {}) };
+    return m;
+  });
+  // Casts
+  const cm = new Map();
+  for (const c of s.casts || []) { const id = canonId(c.id), x = cm.get(id); if (x) x.count += c.count; else cm.set(id, { ...c, id }); }
+  // Buffs (fx Regrowth-HoT i flere ranks): læg oppetiden sammen (højst 100 %)
+  const am = new Map();
+  for (const a of s.auras || []) { const x = am.get(a.name); if (x) { x.uptime = Math.min(1, x.uptime + a.uptime); x.uses += a.uses || 0; } else am.set(a.name, { ...a }); }
+  return { ...s, abil, auras: [...am.values()], casts: [...cm.values()], ev: (s.ev || []).map(([t, id]) => [t, canonId(id)]) };
 }
 
 // ---------- Spillerlisten (site/players.json) ----------

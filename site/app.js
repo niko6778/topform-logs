@@ -236,12 +236,13 @@ function viewRaid(rep) {
 const topKey = (f, p) => `${f.enc}-${f.size || 0}-${f.diff || 0}-${p.cls}-${p.spec}-${p.role === 'healers' ? 'hps' : 'dps'}`.replace(/[^\w-]/g, '');
 // Miss % regnes om her, så data hentet før rettelsen 11/12 også bliver rigtige
 const fixMiss = a => ({ ...a, missPct: a.misses ? a.misses / Math.max(a.uses || 0, a.hits + a.misses, 1) : 0 });
-const unpack = s => {
+const unpack = raw => {
+  const s = mergeRanks({ ...raw, abil: (raw.abil || []).map(fixMiss) }); // én række pr. spell, uanset rank
   // Navne til tidslinjen: fra spellerne og casts i samme fight
   const names = new Map(Object.entries(s.names || {}).map(([id, [name, icon]]) => [+id, { name, icon }]));
   for (const a of [...(s.casts || []), ...(s.abil || [])]) if (a.id != null && !names.has(a.id)) names.set(a.id, { name: a.name.replace(/ \(.*\)$/, ''), icon: a.icon });
   const gear = s.gear && s.gear.items ? s.gear : { items: [], ilvl: s.gear && s.gear.ilvl, missingEnchant: (s.gear && s.gear.missingEnchant) || [], trinkets: [] };
-  return { ...s, gear, abil: (s.abil || []).map(fixMiss), events: (s.ev || []).map(([timestamp, abilityGameID]) => ({ timestamp, abilityGameID })), abilityById: names };
+  return { ...s, gear, events: (s.ev || []).map(([timestamp, abilityGameID]) => ({ timestamp, abilityGameID })), abilityById: names };
 };
 const band = k => Math.min(9, Math.floor(((k && k.p) || 0) / 10)); // samme som i tools/fetch.mjs
 

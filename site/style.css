@@ -302,3 +302,14 @@ h2.section { font-size: 17px; margin: 22px 0 10px; }
 .curve .low { fill: var(--bad); opacity: .12; }
 .you-key { color: var(--accent); font-weight: 700; }
 .them-key { color: var(--muted); font-weight: 700; border-bottom: 2px dashed var(--muted); }
+/* Spell-tabellen: luftigere, dit tal over deres */
+table.spells td, table.spells th { padding: 9px 12px; vertical-align: middle; }
+table.spells th { white-space: nowrap; }
+table.spells td.spell { display: flex; align-items: center; gap: 10px; min-width: 190px; }
+table.spells td.spell .ab-icon { width: 26px; height: 26px; flex: none; }
+table.spells td.spell div { display: flex; flex-direction: column; gap: 2px; }
+.two { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; line-height: 1.25; }
+.two b { font-size: 13.5px; }
+.two span { font-size: 11.5px; color: var(--muted); }
+.two .d { font-size: 11px; }
+details.rare { margin-top: 10px; }

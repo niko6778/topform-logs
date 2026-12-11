@@ -124,25 +124,31 @@ function viewPlayer(rep, A) {
         : '<p class="muted">Your rotation matches theirs – nothing clear to change. Look at gear and consumables below.</p>'}
     </div>`;
 
-  const abil = compareAbilities(me, tops);
-  const abilTable = `<div class="card table-wrap"><h3>Every spell</h3>
-      <p class="small muted" style="margin-top:2px">You / their average. “Used by” = how many of the ${tops.length} used it. Value: ${unit} you'd gain by matching them.</p>
-      <table class="cmp"><thead><tr>
-        <th>Spell</th><th class="num">Used by</th><th class="num">${unit}</th><th class="num">Share</th><th class="num">Casts/min</th>
-        <th class="num">Crit %</th><th class="num">Miss %</th><th class="num">Avg hit</th><th class="num">Avg crit</th>
-        <th class="num" title="From crit % difference">Crit value</th><th class="num" title="From miss % difference">Miss value</th><th class="num" title="From casts per minute difference">Cast value</th>
-      </tr></thead><tbody>${abil.filter(r => r.myPerSec > 0.5 || r.topPerSec > 0.5 || r.myCpm > 0.05 || r.topCpm > 0.05).map(r => `<tr class="${!r.mine ? 'missing' : ''}">
-        <td>${abilityIcon(r)} ${esc(r.name)}${!r.mine ? ' <span class="pill warn">not used</span>' : ''}</td>
-        <td class="num">${r.usedBy}/${r.of}</td>
-        <td class="num">${fmt(r.myPerSec)} <span class="muted">/ ${fmt(r.topPerSec)}</span></td>
-        <td class="num">${pct(r.myShare)} <span class="muted">/ ${pct(r.topShare)}</span></td>
-        <td class="num">${fmt1(r.myCpm)} <span class="muted">/ ${fmt1(r.topCpm)}</span> ${delta(r.myCpm, r.topCpm, { f: fmt1 })}</td>
-        <td class="num">${r.myCrit != null ? pct(r.myCrit) : '–'} <span class="muted">/ ${pct(r.topCrit)}</span> ${delta(r.myCrit, r.topCrit, { asPct: true })}</td>
-        <td class="num">${r.myMiss != null ? pct(r.myMiss) : '–'} <span class="muted">/ ${pct(r.topMiss)}</span> ${delta(r.myMiss, r.topMiss, { asPct: true, higherIsBetter: false })}</td>
-        <td class="num">${fmt(r.myAvgHit)} <span class="muted">/ ${fmt(r.topAvgHit)}</span></td>
-        <td class="num">${fmt(r.myAvgCrit)} <span class="muted">/ ${fmt(r.topAvgCrit)}</span></td>
-        <td class="num">${valueCell(r.valCrit)}</td><td class="num">${valueCell(r.valMiss)}</td><td class="num">${valueCell(r.valCasts)}</td>
-      </tr>`).join('')}</tbody></table>
+  const abil = compareAbilities(me, tops).filter(r => r.myPerSec > 0.5 || r.topPerSec > 0.5 || r.myCpm > 0.05 || r.topCpm > 0.05);
+  // Kun relevante kolonner: miss vises kun hvis nogen faktisk misser, crit kun hvis der er crits
+  const showMiss = abil.some(r => (r.myMiss || 0) > 0.005 || (r.topMiss || 0) > 0.005);
+  const main = abil.filter(r => r.mine || r.topShare >= 0.02 || r.topCpm >= 0.5);
+  const rare = abil.filter(r => !main.includes(r));
+  // Celle: dit tal stort, deres under, forskellen ved siden af
+  const two = (mine, theirs, show, d = '') => `<td class="num"><div class="two"><b>${mine == null ? '–' : show(mine)}</b>${d}<span>them ${theirs == null ? '–' : show(theirs)}</span></div></td>`;
+  const gain = r => [r.valCrit, r.valMiss, r.valCasts].filter(v => v > 0.5).reduce((a, b) => a + b, 0);
+  const gainTitle = r => [['crit', r.valCrit], ['misses', r.valMiss], ['more casts', r.valCasts]].filter(([, v]) => v > 0.5).map(([k, v]) => `+${fmt(v)} from ${k}`).join(', ');
+  const row = r => `<tr class="${!r.mine ? 'missing' : ''}">
+      <td class="spell">${abilityIcon(r)}<div><b>${esc(r.name)}</b><span class="small muted">${!r.mine ? '<span class="pill warn">you don\'t use it</span> ' : ''}used by ${r.usedBy} of ${r.of}</span></div></td>
+      ${two(r.mine ? r.myPerSec : null, r.topPerSec, fmt, r.mine ? delta(r.myPerSec, r.topPerSec) : '')}
+      ${two(r.mine ? r.myShare : null, r.topShare, v => pct(v, 0))}
+      ${two(r.mine ? r.myCpm : null, r.topCpm, fmt1, r.mine ? delta(r.myCpm, r.topCpm, { f: fmt1 }) : '')}
+      ${two(r.myCrit, r.topCrit, v => pct(v, 0), delta(r.myCrit, r.topCrit, { asPct: true, digits: 0 }))}
+      ${showMiss ? two(r.myMiss, r.topMiss, v => pct(v, 0), delta(r.myMiss, r.topMiss, { asPct: true, digits: 0, higherIsBetter: false })) : ''}
+      ${two(r.myAvgHit, r.topAvgHit, fmt)}
+      ${two(r.myAvgCrit, r.topAvgCrit, fmt)}
+      <td class="num">${gain(r) > 0.5 ? `<span class="gain" title="${esc(gainTitle(r))}">+${fmt(gain(r))}</span>` : '<span class="muted">–</span>'}</td>
+    </tr>`;
+  const head = `<thead><tr><th>Spell</th><th class="num">${unit}</th><th class="num">Share</th><th class="num">Casts / min</th><th class="num">Crit</th>${showMiss ? '<th class="num">Missed</th>' : ''}<th class="num">Avg hit</th><th class="num">Avg crit</th><th class="num" title="${unit} you would gain by matching them on crit, misses and casts">You could gain</th></tr></thead>`;
+  const abilTable = `<div class="card"><h3>Every spell</h3>
+      <p class="small muted" style="margin:2px 0 10px">Your number on top, theirs (average of ${tops.length}) below. Ranks of the same spell are counted together. “You could gain” = ${unit} if you matched them – hover it for where it comes from.</p>
+      <div class="table-wrap"><table class="cmp spells">${head}<tbody>${main.map(row).join('')}</tbody></table></div>
+      ${rare.length ? `<details class="rare"><summary class="small muted">Spells only a few of them use (${rare.length})</summary><div class="table-wrap"><table class="cmp spells">${head}<tbody>${rare.map(row).join('')}</tbody></table></div></details>` : ''}
       ${missBreakdown(me)}
     </div>`;
 
