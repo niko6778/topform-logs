@@ -286,6 +286,7 @@ async function route() {
   let html, after = null;
   try {
     if (h.get('rl')) html = await viewRL(h);
+    else if (h.get('notes')) html = await viewNotes(h);
     else if (h.get('g')) html = await viewGuide(h);
     else if (p && f) { if (!v.querySelector('.seg')) v.innerHTML = '<p class="empty">Loading…</p>'; html = await viewBoss(p, rep, f, h.get('c')); }
     else if (p) { html = viewRaider(p); after = () => fillTips(p, my); }
@@ -297,8 +298,8 @@ async function route() {
   v.innerHTML = html; if (!sameBoss) window.scrollTo(0, 0);
   if (after) after();
   lastHash = location.hash;
-  document.title = p ? `${p.name} · Topform Raid Lab` : h.get('g') ? 'Class guides · Topform Raid Lab' : h.get('rl') ? 'Raid Leader overblik · Topform Raid Lab' : 'Topform Raid Lab';
-  const tab = h.get('rl') ? 'rl' : h.get('g') ? 'g' : 'home';
+  document.title = p ? `${p.name} · Topform Raid Lab` : h.get('g') ? 'Class guides · Topform Raid Lab' : h.get('rl') ? 'Raid Leader overblik · Topform Raid Lab' : h.get('notes') ? 'Notes · Topform Raid Lab' : 'Topform Raid Lab';
+  const tab = h.get('rl') ? 'rl' : h.get('notes') ? 'notes' : h.get('g') ? 'g' : 'home';
   document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === tab));
   const big = v.querySelector('.big-search');
   $('top-search').hidden = !!big;

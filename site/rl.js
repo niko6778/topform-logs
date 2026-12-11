@@ -25,7 +25,7 @@ async function rlInit() {
     });
   } catch (e) { RL.state = 'denied'; RL.error = 'Could not load the sign-in.'; rlRefresh(); }
 }
-const rlRefresh = () => { if (new URLSearchParams(location.hash.slice(1)).get('rl')) route(); };
+const rlRefresh = () => { const h = new URLSearchParams(location.hash.slice(1)); if (h.get('rl') || h.get('notes')) route(); };
 async function rlSignIn() { try { await firebase.auth().signInWithPopup(new firebase.auth.GoogleAuthProvider()); } catch (e) { if (!/popup-closed|cancelled/.test(e.code || '')) toast(e.message); } }
 
 const RL_CONSUMES = [
@@ -86,7 +86,7 @@ async function viewRL(h) {
   const lockTops = {};
   await Promise.all(fights.map(async ({ f, d }) => { const specs = [...new Set(Object.values(d.players).filter(p => p.cls === 'Warlock').map(p => p.spec))];
     lockTops[f.id] = (await Promise.all(specs.map(spec => getJson(`tops/${topKey(f, { cls: 'Warlock', spec, role: 'dps' })}.json`).catch(() => null)))).flatMap(x => (x && x.tops) || []); }));
-  return head + picker + rlSummary(fights) + rlPlayers(fights) + rlDuties(fights) + rlCurses(fights, lockTops);
+  return head + picker + rlSummary(fights) + rlPlayers(fights) + rlDuties(fights, curseRows(fights, lockTops));
 }
 
 // Pr. spiller over alle kills i raidet
@@ -165,16 +165,17 @@ function rlDutyStatus(fights) {
   }
   return out;
 }
-function rlDuties(fights) {
+function rlDuties(fights, curses = []) {
   const st = rlDutyStatus(fights);
   if (!st.length) return '';
   const duties = RL_DUTIES.filter(x => st.some(s => s.x === x)), bosses = [...new Set(st.map(s => s.boss))];
   const measured = st.some(s => s.measured);
-  const cell = s => !s ? '<td class="muted">–</td>' : s.status === 'unknown' ? `<td class="num muted small" title="Comes from a talent, not a cast, so it can't be estimated – measured uptime is collected from the next raids on">measured soon</td>` : `<td class="${s.status === 'ok' ? 'ok-txt' : s.status === 'low' ? 'warn-txt' : 'bad-txt'}" title="${esc(s.who.length ? 'Applied by ' + s.who.join(', ') : 'Could be applied by ' + s.can.join(', '))}">${s.who.length ? `<b>${pct(s.up, 0)}</b>` : 'nobody'}</td>`;
+  const cell = s => !s ? '<td class="muted">–</td>' : s.status === 'unknown' ? `<td class="muted small" title="Comes from a talent, not a cast, so it can't be estimated – measured uptime is collected from the next raids on">measured soon</td>` : `<td class="${s.status === 'ok' ? 'ok-txt' : s.status === 'low' ? 'warn-txt' : 'bad-txt'}" title="${esc(s.who.length ? 'Applied by ' + s.who.join(', ') : 'Could be applied by ' + s.can.join(', '))}">${s.who.length ? `<b>${pct(s.up, 0)}</b>` : 'nobody'}</td>`;
   return `<div class="card table-wrap"><h3>Boss debuffs</h3>${how(measured ? 'exact' : 'est', measured ? 'Measured uptime on enemies from Warcraft Logs.' : 'Uptime is estimated from when it was cast and how long it lasts (measured uptime is collected from the next raids on). Only debuffs someone in the raid can apply are shown – e.g. Shadow Weaving only with a Shadow priest.')}
-    <table class="cmp duties"><thead><tr><th>Debuff</th><th class="num">Aim for</th>${bosses.map(b => `<th class="num">${esc(b)}</th>`).join('')}</tr></thead><tbody>
-    ${duties.map(x => `<tr><td><span class="duty" tabindex="0"><b>${esc(x.name)}</b> <span class="muted small">${esc([].concat(x.cls).join('/'))}${x.spec ? ' (' + esc(x.spec) + ')' : ''}</span> <span class="info">i</span><span class="tip">${esc(x.what)}</span></span></td><td class="num muted">${pct(x.target, 0)}+</td>${bosses.map(b => cell(st.find(s => s.x === x && s.boss === b))).join('')}</tr>`).join('')}</tbody></table>
-    <p class="small muted" style="margin:6px 0 0">Green = at or above the aim, yellow = close, red = too low or nobody. Hover a name for what it does and who applied it. A debuff can be lower on purpose (e.g. Thunder Clap on a boss that doesn't melee).</p></div>`;
+    <table class="cmp duties"><thead><tr><th>Debuff</th><th>Aim for</th>${bosses.map(b => `<th>${esc(shortBoss(b))}</th>`).join('')}</tr></thead><tbody>
+    ${duties.map(x => `<tr><td><span class="duty" tabindex="0"><b>${esc(x.name)}</b> <span class="muted small">${esc([].concat(x.cls).join('/'))}${x.spec ? ' (' + esc(x.spec) + ')' : ''}</span> <span class="info">i</span><span class="tip">${esc(x.what)}</span></span></td><td class="muted">${pct(x.target, 0)}+</td>${bosses.map(b => cell(st.find(s => s.x === x && s.boss === b))).join('')}</tr>`).join('')}
+    ${curses.length ? `<tr><td><span class="duty" tabindex="0"><b>Curse</b> <span class="muted small">Warlock</span> <span class="info">i</span><span class="tip">One curse per warlock on the boss. Recklessness: more damage from melee and hunters. Elements: more fire, frost and arcane damage. Shadow: more shadow and arcane damage. Red = the curse used is not the best pick for this raid; the arrow shows the better one.</span></span></td><td class="muted">90%+</td>${bosses.map(b => curseCell(curses.find(c => c.boss === b))).join('')}</tr>` : ''}</tbody></table>
+    <p class="small muted" style="margin:6px 0 0">Green = at or above the aim, yellow = close, red = too low, nobody, or the wrong curse (→ shows the better one). Hover a name for what it does and who applied it. A debuff can be lower on purpose (e.g. Thunder Clap on a boss that doesn't melee).</p></div>`;
 }
 
 // Raid-buffs: hvor mange havde dem
@@ -204,8 +205,8 @@ const curseFor = p => {
   return null;
 };
 const shortCurse = n => n.replace('Curse of ', '').replace(/^the /, '');
-function rlCurses(fights, lockTops) {
-  const rows = fights.map(({ f, d }) => {
+function curseRows(fights, lockTops) {
+  return fights.map(({ f, d }) => {
     const ps = Object.entries(d.players);
     if (!ps.some(([, p]) => p.cls === 'Warlock')) return null;
     const lenMs = f.endTime - f.startTime;
@@ -217,13 +218,14 @@ function rlCurses(fights, lockTops) {
     const pick = CURSES.map(([name, re]) => ({ name, k: tops.filter(t => (t.casts || []).some(c => re.test(c.name))).length })).filter(x => x.k).sort((a, b) => b.k - a.k)[0];
     const rec = best ? best[0] : pick ? pick.name : null; // jeres raid vejer tungest, når der kun er få warlocks
     const why = [best && all ? `${pct(best[1] / all, 0)} of your raid's damage is helped by ${best[0]}` : '', pick ? `world top warlocks use ${pick.name} (${pick.k} of ${tops.length})` : ''].filter(Boolean).join('; ');
-    return { f, used, rec, why };
+    return { boss: f.name, used, rec, why };
   }).filter(Boolean);
-  if (!rows.length) return '';
-  return `<div class="card table-wrap"><h3>Warlock curses</h3>${how('est', 'Uptime is estimated from casts. “Best pick” weighs who in your raid benefits most – hover it for why.')}
-    <table class="cmp"><thead><tr><th>Boss</th><th>Curse up</th><th class="num">Uptime</th><th>Best pick</th></tr></thead><tbody>
-    ${rows.map(r => { const main = r.used[0], right = main && r.rec === main.name;
-      return `<tr><td>${esc(shortBoss(r.f.name))}</td><td>${main ? `${esc(shortCurse(main.name))} <span class="muted small">${esc(main.who.join(', '))}</span>` : '<span class="bad-txt">none</span>'}</td>
-        <td class="num ${!main ? '' : main.up >= 0.9 ? 'ok-txt' : main.up >= 0.7 ? 'warn-txt' : 'bad-txt'}">${main ? pct(main.up, 0) : '–'}</td>
-        <td title="${esc(r.why)}">${r.rec ? (right ? `<span class="ok-txt">✓ ${esc(shortCurse(r.rec))}</span>` : `<span class="warn-txt">${esc(shortCurse(r.rec))}</span>`) : '<span class="muted">–</span>'}</td></tr>`; }).join('')}</tbody></table></div>`;
+}
+// Curse-cellen i Boss debuffs: rød når den brugte curse ikke er det bedste valg
+function curseCell(r) {
+  if (!r) return '<td class="muted">–</td>';
+  const main = r.used[0], right = main && r.rec === main.name;
+  const tip = `${main ? `${main.name} by ${main.who.join(', ')}, up ${pct(main.up, 0)}. ` : 'No curse on the boss. '}${r.rec ? `Best pick: ${r.rec}${r.why ? ' – ' + r.why : ''}.` : ''}`;
+  if (!main) return `<td class="bad-txt" title="${esc(tip)}">nobody${r.rec ? ` <span class="small">→ ${esc(shortCurse(r.rec))}</span>` : ''}</td>`;
+  return `<td title="${esc(tip)}"><b class="${right || !r.rec ? (main.up >= 0.9 ? 'ok-txt' : 'warn-txt') : 'bad-txt'}">${esc(shortCurse(main.name))} ${pct(main.up, 0)}</b>${r.rec && !right ? ` <span class="warn-txt small">→ ${esc(shortCurse(r.rec))}</span>` : ''}</td>`;
 }
