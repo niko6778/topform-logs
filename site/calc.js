@@ -1,6 +1,6 @@
 // ---------- Udregninger ----------
+// Bruges både af siden og af GitHub-jobbet (tools/fetch.mjs), så alt her er rene funktioner uden HTML.
 const CRIT_TYPES = /crit/i;
-const MISS_LIKE = /miss|dodge|parry|resist|immune|evade|block|deflect|reflect/i;
 
 // Gør én evne fra en tabel om til faste tal: hits, crits, gennemsnit, misses
 function abilityStats(e) {
@@ -23,7 +23,6 @@ function abilityStats(e) {
   if (!misses) misses = Object.values(missBy).reduce((a, b) => a + b, 0);
   const total = e.total || 0;
   const overheal = e.overheal || 0;
-  // Hvis hitdetails mangler, gæt gennemsnit ud fra total
   const avgAll = landed ? total / landed : 0;
   const avgNormal = normCount ? normTotal / normCount : avgAll;
   const avgCrit = critCount ? critTotal / critCount : null; // null = ingen crits
@@ -35,9 +34,7 @@ function abilityStats(e) {
     // Forsøg = casts, eller hits + misses for ting uden casts (melee). Evner uden skade (Sunder, Taunt) bliver ellers 100 %.
     missPct: misses ? misses / Math.max(uses, hits + misses, 1) : 0,
     avgNormal, avgCrit, avgAll,
-    perCast: uses ? total / uses : 0,
     glancing, crushing, partialResist, blocked,
-    isPet: !!e.petOwner || !!e.pet,
   };
 }
 
@@ -47,52 +44,61 @@ function tableAbilities(table) {
   const add = (e, petName) => {
     if (e.entries && !e.hitCount && !e.uses && e.entries.length) { e.entries.forEach(x => add(x, petName || e.name)); return; }
     const s = abilityStats(e);
-    if (petName) { s.name = `${s.name} (${petName})`; s.isPet = true; s.key = 'pet:' + s.id; } else s.key = String(s.id);
+    if (petName) { s.name = `${s.name} (${petName})`; s.key = 'pet:' + s.id; } else s.key = String(s.id);
     list.push(s);
   };
-  for (const e of table.entries || []) add(e);
-  for (const pet of table.pets || []) for (const e of pet.entries || pet.abilities || []) add(e, pet.name || 'pet');
+  for (const e of (table && table.entries) || []) add(e);
+  for (const pet of (table && table.pets) || []) for (const e of pet.entries || pet.abilities || []) add(e, pet.name || 'pet');
   return list.filter(a => a.total > 0 || a.uses > 0 || a.misses > 0);
 }
 
-// Samlet billede af én spillers fight
-function summarize(pf, sourceID, fight) {
+// Samlet billede af én spillers fight.
+// pf: { main, casts, buffs (targetID = buffs PÅ spilleren), taken?, allEntry (fra den fælles tabel: activeTime + gear), deaths (antal), events? }
+function summarize(pf, fight) {
   const dur = Math.max(1, (fight.endTime - fight.startTime) / 1000);
   const abil = tableAbilities(pf.main);
-  const total = abil.reduce((a, b) => a + b.total, 0);
-  const overheal = abil.reduce((a, b) => a + b.overheal, 0);
-  const landed = abil.reduce((a, b) => a + b.landed, 0);
-  const crits = abil.reduce((a, b) => a + b.crits, 0);
-  const misses = abil.reduce((a, b) => a + b.misses, 0);
-  const hitsDirect = abil.reduce((a, b) => a + b.hits, 0);
-  const me = (pf.all.entries || []).find(e => e.id === sourceID) || {};
-  const activeMs = me.activeTime || me.activeTimeReduced || null;
-  const casts = (pf.casts.entries || []).map(e => ({ id: e.guid, name: e.name, icon: e.abilityIcon || e.icon, count: e.total || e.hitCount || 0 }))
+  const sum = k => abil.reduce((a, b) => a + b[k], 0);
+  const total = sum('total'), overheal = sum('overheal'), landed = sum('landed'), crits = sum('crits'), misses = sum('misses'), hits = sum('hits');
+  const all = pf.allEntry || {};
+  const activeMs = all.activeTime || all.activeTimeReduced || null;
+  const casts = ((pf.casts && pf.casts.entries) || []).map(e => ({ id: e.guid, name: e.name, icon: e.abilityIcon || e.icon, count: e.total || e.hitCount || 0 }))
     .filter(c => c.count > 0);
-  const auras = (pf.buffs.auras || pf.buffs.entries || []).map(a => ({
+  const tt = (pf.buffs && pf.buffs.totalTime) || dur * 1000;
+  const auras = ((pf.buffs && pf.buffs.auras) || []).map(a => ({
     id: a.guid, name: a.name, icon: a.abilityIcon || a.icon,
-    uptime: Math.min(1, (a.totalUptime || 0) / ((pf.buffs.totalTime || dur * 1000) || 1)), uses: a.totalUses || 0,
+    uptime: Math.min(1, (a.totalUptime || 0) / tt), uses: a.totalUses || 0,
   }));
   const takenAbil = tableAbilities(pf.taken);
   const taken = takenAbil.reduce((a, b) => a + b.total, 0);
-  const crushes = takenAbil.reduce((a, b) => a + b.crushing, 0);
   const meleeTaken = takenAbil.filter(a => a.id === 1 || /melee/i.test(a.name));
-  const deaths = (pf.deaths.entries || []).length;
-  return {
+  const meleeLanded = meleeTaken.reduce((a, b) => a + b.landed, 0);
+  const s = {
     dur, total, perSec: total / dur, overheal, overhealPct: (total + overheal) ? overheal / (total + overheal) : 0,
     activePct: activeMs ? Math.min(1, activeMs / (dur * 1000)) : null,
     critPct: landed ? crits / landed : 0,
-    missPct: (hitsDirect + misses) ? misses / (hitsDirect + misses) : 0,
-    abil, casts, auras, taken, takenPerSec: taken / dur,
-    crushPct: meleeTaken.reduce((a, b) => a + b.landed, 0) ? crushes / meleeTaken.reduce((a, b) => a + b.landed, 0) : 0,
-    deaths,
+    missPct: (hits + misses) ? misses / (hits + misses) : 0,
+    abil, casts, auras,
+    taken, takenPerSec: taken / dur,
+    crushPct: meleeLanded ? meleeTaken.reduce((a, b) => a + b.crushing, 0) / meleeLanded : 0,
+    deaths: pf.deaths || 0,
+    gear: gearInfo(all.gear || []),
   };
+  if (pf.events) s.ev = pf.events.filter(e => e.type === 'cast').map(e => [e.timestamp - fight.startTime, e.abilityGameID]);
+  return s;
 }
 
 const mean = xs => xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0;
-const median = xs => { if (!xs.length) return 0; const s = [...xs].sort((a, b) => a - b); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+const meanOrNull = xs => (xs.length ? mean(xs) : null);
+// Det mest almindelige element i en liste, og hvor mange der har det
+function mostCommon(xs) {
+  const c = new Map();
+  for (const x of xs) if (x != null && x !== '') c.set(x, (c.get(x) || 0) + 1);
+  let best = null, n = 0;
+  for (const [k, v] of c) if (v > n) { best = k; n = v; }
+  return { value: best, count: n };
+}
 
-// Sammenlign "mig" med top-spillerne evne for evne, og regn hvad forskellen er værd i DPS/HPS
+// Sammenlign "mig" med andre evne for evne, og regn hvad forskellen er værd i DPS/HPS
 function compareAbilities(me, tops) {
   const keys = new Map();
   for (const a of me.abil) keys.set(a.key, a.name);
@@ -104,30 +110,32 @@ function compareAbilities(me, tops) {
     const have = theirs.filter(x => x.a);
     const share = x => x.a ? x.a.total / (x.t.total || 1) : 0;
     const row = {
-      key, name, icon: (mine || (have[0] && have[0].a) || {}).icon,
+      key, id: (mine || (have[0] && have[0].a) || {}).id, name, icon: (mine || (have[0] && have[0].a) || {}).icon,
       mine,
       usedBy: have.length, of: tops.length,
       myShare: mine ? mine.total / (me.total || 1) : 0,
       topShare: mean(theirs.map(share)),
       myCpm: mine ? mine.uses / (me.dur / 60) : 0,
-      topCpm: mean(have.map(x => x.a.uses / (x.t.dur / 60))),
-      myCrit: mine ? mine.critPct : null,
-      topCrit: have.length ? mean(have.filter(x => x.a.landed).map(x => x.a.critPct)) : null,
+      topCpm: mean(theirs.map(x => (x.a ? x.a.uses : 0) / (x.t.dur / 60))),
+      myCrit: mine && mine.landed ? mine.critPct : null,
+      topCrit: meanOrNull(have.filter(x => x.a.landed).map(x => x.a.critPct)),
       myMiss: mine ? mine.missPct : null,
-      topMiss: have.length ? mean(have.map(x => x.a.missPct)) : null,
-      myAvgHit: mine ? mine.avgNormal : null, topAvgHit: have.length ? mean(have.map(x => x.a.avgNormal)) : null,
-      myAvgCrit: mine ? mine.avgCrit : null, topAvgCrit: have.some(x => x.a.crits) ? mean(have.filter(x => x.a.crits).map(x => x.a.avgCrit)) : null,
+      topMiss: meanOrNull(have.map(x => x.a.missPct)),
+      myAvgHit: mine ? mine.avgNormal : null, topAvgHit: meanOrNull(have.map(x => x.a.avgNormal)),
+      myAvgCrit: mine ? mine.avgCrit : null, topAvgCrit: meanOrNull(have.filter(x => x.a.crits).map(x => x.a.avgCrit)),
       myPerSec: mine ? mine.total / me.dur : 0, topPerSec: mean(theirs.map(x => x.a ? x.a.total / x.t.dur : 0)),
+      myOverheal: mine && (mine.total + mine.overheal) ? mine.overheal / (mine.total + mine.overheal) : null,
+      topOverheal: meanOrNull(have.filter(x => x.a.total + x.a.overheal).map(x => x.a.overheal / (x.a.total + x.a.overheal))),
     };
     // Værdi i DPS – groft regnet ud fra dine egne tal, så ingen dobbelttælling mellem de tre:
-    //  crit: hvis du havde top-spillernes crit% på de hits du landede
+    //  crit: hvis du havde deres crit% på de hits du landede
     //  miss: hvis du missede lige så lidt som dem
     //  casts: hvis du castede evnen lige så ofte som dem (kan tage tid fra andre evner!)
     if (mine && mine.landed && row.topCrit != null) {
       row.valCrit = mine.landed * (row.topCrit - mine.critPct) * Math.max(0, (mine.avgCrit != null ? mine.avgCrit : row.topAvgCrit || mine.avgNormal * 1.5) - mine.avgNormal) / me.dur;
     }
     if (mine && row.topMiss != null && mine.misses + mine.hits) {
-      const tries = mine.hits + mine.misses;
+      const tries = Math.max(mine.uses, mine.hits + mine.misses);
       row.valMiss = tries * (mine.missPct - row.topMiss) * (mine.avgAll || 0) / me.dur;
     }
     const perCast = mine && mine.uses ? mine.total / mine.uses : mean(have.filter(x => x.a.uses).map(x => x.a.total / x.a.uses));
@@ -138,7 +146,7 @@ function compareAbilities(me, tops) {
   return rows;
 }
 
-// Buffs/consumes: hvad har top-spillerne oppe, som du ikke har?
+// Buffs/consumes: hvad har de andre oppe, som du ikke har?
 function compareAuras(me, tops) {
   const ids = new Map();
   for (const a of me.auras) ids.set(a.id, a);
@@ -160,8 +168,8 @@ function compareAuras(me, tops) {
 }
 
 // Navne der lugter af consumables (flasks, elixirs, mad, potions, runer, olier m.m.)
-const CONSUME_RE = /flask|elixir|potion|well fed|food|juju|firewater|zanza|mojo|rum\b|scroll|oil|sharpening|weightstone|rune|healthstone|nourished|drink|draught|tea\b|rage|fury of|greater arcane|mageblood|giant|mongoose|titans|wisdom|supreme power|shadow power|frost power|fire power|arcane elixir|stoneshield|fortitude of|spirit of/i;
-const POTION_RE = /potion|rune|healthstone|draught|elixir of|bottled/i;
+const CONSUME_RE = /flask|elixir|potion|well fed|juju|firewater|zanza|mojo|\brum\b|scroll of|oil\b|sharpening|weightstone|\brune\b|healthstone|nourished|draught|greater arcane|mageblood|of the giants|mongoose|titans|supreme power|shadow power|frost power|fire power|stoneshield|stout|dumpling|steak|feast|sapper|dynamite/i;
+const POTION_RE = /potion|\brune\b|healthstone|draught|sapper|dynamite/i;
 function isConsume(name) { return CONSUME_RE.test(name || ''); }
 
 // Pauser mellem casts (fra events): hvor længe stod man stille?
@@ -174,18 +182,184 @@ function castGaps(events, fight, minGap = 2500) {
   return gaps;
 }
 
-// Gear: gennemsnitlig item level og manglende enchants
-const ENCHANT_SLOTS = { 0: 'Head', 2: 'Shoulder', 4: 'Chest', 6: 'Legs', 7: 'Feet', 8: 'Wrist', 9: 'Hands', 14: 'Back', 15: 'Main hand' };
-const SLOT_NAMES = ['Head', 'Neck', 'Shoulder', 'Shirt', 'Chest', 'Waist', 'Legs', 'Feet', 'Wrist', 'Hands', 'Ring', 'Ring', 'Trinket', 'Trinket', 'Back', 'Main hand', 'Off hand', 'Ranged', 'Tabard'];
-function gearInfo(details) {
-  const gear = (details && details.combatantInfo && details.combatantInfo.gear) || [];
-  const real = gear.filter((g, i) => g && g.id && i !== 3 && i !== 18);
-  const withIlvl = real.filter(g => g.itemLevel > 0);
-  const ilvl = withIlvl.length ? mean(withIlvl.map(g => g.itemLevel)) : null;
-  const missingEnchant = Object.entries(ENCHANT_SLOTS).filter(([i]) => gear[i] && gear[i].id && !gear[i].permanentEnchant).map(([, n]) => n);
-  const trinkets = [gear[12], gear[13]].filter(g => g && g.id).map(g => g.id);
-  return { gear, ilvl, missingEnchant, trinkets };
+// ---------- Gear ----------
+const SLOT_NAMES = ['Head', 'Neck', 'Shoulder', 'Shirt', 'Chest', 'Waist', 'Legs', 'Feet', 'Wrist', 'Hands', 'Ring 1', 'Ring 2', 'Trinket 1', 'Trinket 2', 'Back', 'Main hand', 'Off hand', 'Ranged', 'Tabard'];
+// Slots hvor man (næsten) altid kan få en enchant. Andre slots tjekkes kun, hvis de fleste andre har en der.
+const ENCHANT_SLOTS = [0, 2, 4, 6, 7, 8, 9, 14, 15];
+function gearInfo(gear) {
+  const items = (gear || []).map((g, i) => (g && g.id ? {
+    slot: g.slot != null ? g.slot : i, id: g.id, name: g.name || '', icon: g.icon || '', q: g.quality, il: g.itemLevel || 0,
+    ench: g.permanentEnchantName || (g.permanentEnchant ? '#' + g.permanentEnchant : ''),
+    temp: g.temporaryEnchantName || (g.temporaryEnchant ? '#' + g.temporaryEnchant : ''),
+    gems: (g.gems || []).length || 0, set: g.setID || undefined,
+  } : null)).filter(g => g && g.slot !== 3 && g.slot !== 18);
+  const withIl = items.filter(g => g.il > 0);
+  return {
+    items,
+    ilvl: withIl.length ? mean(withIl.map(g => g.il)) : null,
+    missingEnchant: items.filter(g => ENCHANT_SLOTS.includes(g.slot) && !g.ench).map(g => SLOT_NAMES[g.slot]),
+    trinkets: items.filter(g => g.slot === 12 || g.slot === 13).map(g => g.id),
+  };
+}
+// Slot for slot: dit item og din enchant mod det de andre har
+function compareGear(me, tops) {
+  const rows = [];
+  const others = tops.filter(t => t.gear && t.gear.items && t.gear.items.length);
+  for (let slot = 0; slot < 18; slot++) {
+    if (slot === 3) continue;
+    const mine = me.gear.items.find(g => g.slot === slot);
+    const theirs = others.map(t => t.gear.items.find(g => g.slot === slot)).filter(Boolean);
+    if (!mine && !theirs.length) continue;
+    const enchanted = theirs.filter(g => g.ench);
+    const ench = mostCommon(enchanted.map(g => g.ench));
+    const temp = mostCommon(theirs.filter(g => g.temp).map(g => g.temp));
+    const item = mostCommon(theirs.map(g => g.name || g.id));
+    const row = {
+      slot, name: SLOT_NAMES[slot], mine,
+      topIl: meanOrNull(theirs.filter(g => g.il).map(g => g.il)),
+      enchShare: theirs.length ? enchanted.length / theirs.length : 0,
+      ench, temp, item, n: theirs.length,
+    };
+    // Hvad skal du gøre?
+    const shouldEnchant = ENCHANT_SLOTS.includes(slot) || row.enchShare >= 0.5;
+    if (mine && !mine.ench && shouldEnchant && (row.enchShare >= 0.3 || !theirs.length)) row.todo = ench.value ? `Enchant it – most use “${ench.value}”` : 'No enchant';
+    else if (mine && mine.ench && ench.value && ench.count >= Math.max(2, theirs.length * 0.5) && mine.ench !== ench.value) row.hint = `Most use “${ench.value}”`;
+    if (mine && (slot === 15 || slot === 16) && !mine.temp && temp.value && temp.count >= Math.max(2, theirs.length * 0.4)) row.todo = (row.todo ? row.todo + '. ' : '') + `Weapon buff: most use “${temp.value}”`;
+    rows.push(row);
+  }
+  return rows;
+}
+
+// ---------- Rotations-coach ----------
+// Laver konkrete råd ud fra forskellene mellem dig og dem du sammenlignes med.
+// Hver råd: { kind, title, text, value (DPS/HPS, kan mangle), icon }
+function castTimes(ev) {
+  const m = new Map();
+  for (const [t, id] of ev || []) (m.get(id) || m.set(id, []).get(id)).push(t);
+  return m;
+}
+const mmss = ms => { const s = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+function coach(me, tops, opt = {}) {
+  const unit = opt.unit || 'DPS';
+  const out = [];
+  if (!tops.length) return out;
+  const rows = compareAbilities(me, tops);
+  const minutes = me.dur / 60;
+  const best = rows.filter(r => r.mine && r.myPerSec > 0).sort((a, b) => b.myPerSec - a.myPerSec)[0];
+  const half = Math.ceil(tops.length / 2);
+  const mineCasts = castTimes(me.ev);
+  const topCasts = tops.map(t => castTimes(t.ev));
+  const castCount = (t, id) => { const c = t.casts.find(x => x.id === id); return c ? c.count : 0; };
+
+  for (const r of rows) {
+    const dmg = r.myPerSec > 0 || r.topPerSec > 0;
+    // 1. Evner de andre bruger, som du aldrig trykker på
+    if (!r.mine && r.usedBy >= half && (r.topShare >= 0.03 || r.topCpm >= 0.5)) {
+      out.push({ kind: 'missing', icon: r.icon, title: `Start using ${r.name}`,
+        text: `${r.usedBy} of ${r.of} use it: ${r.topCpm.toFixed(1)} casts a minute${dmg ? `, ${(r.topShare * 100).toFixed(0)}% of their ${unit === 'HPS' ? 'healing' : 'damage'}` : ''}. You never cast it.`,
+        value: r.valCasts > 0 ? r.valCasts : null });
+      continue;
+    }
+    if (!r.mine) continue;
+    const auto = r.id === 1 || /^(melee|auto shot|shoot)$/i.test(r.name); // automatiske angreb trykker man ikke på
+    if (!auto && !r.mine.uses && r.topCpm < 0.05) continue;            // procs og andres buffs (Thorns, Windfury)
+    const diff = r.topCpm - r.myCpm;
+    // 2. For få casts af en evne de andre trykker meget på
+    if (!auto && diff >Math.max(0.3, r.topCpm * 0.15) && r.usedBy >= half && r.topCpm >= 0.5) {
+      const more = Math.round(diff * minutes);
+      out.push({ kind: 'more', icon: r.icon, title: `Cast ${r.name} more`,
+        text: `You: ${r.myCpm.toFixed(1)} a minute (${r.mine.uses} casts). They: ${r.topCpm.toFixed(1)} a minute – about ${more} more casts in this fight.`
+          + (r.topShare > r.myShare + 0.03 ? ` It is ${(r.topShare * 100).toFixed(0)}% of their ${unit === 'HPS' ? 'healing' : 'damage'}, ${(r.myShare * 100).toFixed(0)}% of yours.` : ''),
+        value: r.valCasts > 0 ? r.valCasts : null });
+    }
+    // 3. Meget mere af en evne end de andre (tager tid fra bedre evner)
+    else if (!auto && -diff > Math.max(0.8, r.topCpm * 0.6) && r.myShare < (best ? best.myShare : 1) && r.myShare < 0.15) {
+      out.push({ kind: 'less', icon: r.icon, title: `Less ${r.name}`,
+        text: `You cast it ${r.myCpm.toFixed(1)} a minute, they only ${r.topCpm.toFixed(1)}` + (r.usedBy < half ? ` (only ${r.usedBy} of ${r.of} use it at all)` : '') +
+          `. It does ${(r.myShare * 100).toFixed(0)}% of your ${unit === 'HPS' ? 'healing' : 'damage'}` + (best && best.key !== r.key ? ` – spend those global cooldowns on ${best.name} instead.` : '.'),
+        value: null });
+    }
+    // 4. Misses / dodges / parries / resists
+    if (r.myMiss != null && r.topMiss != null && r.myMiss - r.topMiss > 0.04 && (r.mine.hits + r.mine.misses) >= 5) {
+      const by = Object.entries(r.mine.missBy || {}).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${v} ${k.toLowerCase()}`).join(', ');
+      const behind = (r.mine.missBy.Dodge || 0) + (r.mine.missBy.Parry || 0) > (r.mine.misses / 2) && opt.role !== 'tanks';
+      const resist = (r.mine.missBy.Resist || 0) > r.mine.misses / 2;
+      out.push({ kind: 'hit', icon: r.icon, title: `${r.name} misses too often`,
+        text: `${(r.myMiss * 100).toFixed(0)}% of your ${r.name} did not land (${by}); theirs: ${(r.topMiss * 100).toFixed(0)}%. ` +
+          (behind ? 'Mostly dodges and parries: stand behind the boss.' : resist ? 'Mostly resists: you need more spell hit.' : 'You need more hit rating (gear, enchants or talents).'),
+        value: r.valMiss > 0 ? r.valMiss : null });
+    }
+    // 5. Overheal på en enkelt heal
+    if (unit === 'HPS' && r.myOverheal != null && r.topOverheal != null && r.myOverheal - r.topOverheal > 0.15 && r.mine.uses >= 5) {
+      out.push({ kind: 'overheal', icon: r.icon, title: `${r.name} overheals`,
+        text: `${(r.myOverheal * 100).toFixed(0)}% of your ${r.name} was overheal, theirs ${(r.topOverheal * 100).toFixed(0)}%. Use a smaller rank, or cast it later (when the target is lower).`, value: null });
+    }
+  }
+
+  // 6. Cooldowns: få casts pr. fight. Hvor mange og hvornår første gang?
+  const ids = new Set([...me.casts.map(c => c.id), ...tops.flatMap(t => t.casts.map(c => c.id))]);
+  const cds = [];
+  for (const id of ids) {
+    const theirs = tops.map(t => castCount(t, id));
+    const users = theirs.filter(Boolean).length;
+    const topN = mean(theirs.filter(Boolean));
+    if (users < half || topN > Math.max(6, minutes * 1.2) || topN < 0.8) continue;
+    if (POTION_RE.test(nameOf(id))) continue; // potions har deres egen linje
+    const mineN = castCount(me, id);
+    const myFirst = (mineCasts.get(id) || [])[0];
+    const firsts = topCasts.map(m => (m.get(id) || [])[0]).filter(x => x != null);
+    const topFirst = firsts.length ? firsts.sort((a, b) => a - b)[Math.floor(firsts.length / 2)] : null;
+    const name = nameOf(id), icon = iconOf(id);
+    if (mineN < Math.round(topN) - 0.01 || (myFirst != null && topFirst != null && myFirst - topFirst > 20000)) {
+      cds.push({ kind: 'cooldown', icon, title: mineN ? `Use ${name} sooner and more often` : `Use ${name}`,
+        text: `They use it ${topN.toFixed(1)}× per fight, first at ${topFirst != null ? mmss(topFirst) : '?'}. You: ${mineN}×` + (myFirst != null ? `, first at ${mmss(myFirst)}.` : '.') +
+          (topN >= 2 ? ' Use it on cooldown, not only once.' : ''), value: null });
+    }
+  }
+  out.push(...cds);
+  function nameOf(id) { const c = me.casts.find(x => x.id === id) || tops.flatMap(t => t.casts).find(x => x.id === id); return c ? c.name : '#' + id; }
+  function iconOf(id) { const c = me.casts.find(x => x.id === id) || tops.flatMap(t => t.casts).find(x => x.id === id); return c ? c.icon : ''; }
+
+  // 7. Potions og andre consumables man bruger (casts)
+  const potIds = new Set([...me.casts, ...tops.flatMap(t => t.casts)].filter(c => POTION_RE.test(c.name)).map(c => c.id));
+  for (const id of potIds) {
+    const theirs = tops.map(t => castCount(t, id)), users = theirs.filter(Boolean).length, mineN = castCount(me, id);
+    if (users >= half && mineN < mean(theirs) - 0.5) out.push({ kind: 'consume', icon: iconOf(id), title: `Use ${nameOf(id)}`,
+      text: `${users} of ${tops.length} used it (${mean(theirs).toFixed(1)}× per fight). You: ${mineN}×.`, value: null });
+  }
+
+  // 8. Buffs du selv skal holde oppe (ikke consumables)
+  for (const a of compareAuras(me, tops)) {
+    if (a.consume || a.haveCount < Math.max(2, tops.length * 0.6) || a.top < 0.5 || a.top - a.mine < 0.2) continue;
+    out.push({ kind: 'uptime', icon: a.icon, title: `Keep ${a.name} up`, text: `Up ${(a.mine * 100).toFixed(0)}% of the fight for you, ${(a.top * 100).toFixed(0)}% for them.` + (a.mine ? '' : ' You never had it.'), value: null });
+  }
+  // 9. Consumables (buffs) de fleste har
+  for (const a of compareAuras(me, tops)) {
+    if (!a.consume || a.haveCount < Math.ceil(tops.length * 0.6) || a.mine >= 0.3) continue;
+    out.push({ kind: 'consume', icon: a.icon, title: `Bring ${a.name}`, text: `${a.haveCount} of ${a.of} had it, on average ${(a.top * 100).toFixed(0)}% of the fight. You: ${(a.mine * 100).toFixed(0)}%.`, value: null });
+  }
+
+  // 10. Stilstand: pauser uden casts
+  if (me.ev && me.ev.length && tops.some(t => t.ev && t.ev.length)) {
+    const gapMs = ev => castGaps((ev || []).map(([timestamp]) => ({ timestamp })), { startTime: 0, endTime: 1e12 }).filter(g => g.to < 1e12).reduce((a, g) => a + g.len, 0);
+    const mine = gapMs(me.ev) / me.dur / 10; // procent
+    const theirs = mean(tops.filter(t => t.ev && t.ev.length).map(t => gapMs(t.ev) / t.dur / 10));
+    if (mine - theirs > 4) out.push({ kind: 'downtime', icon: '', title: 'Less time without casting',
+      text: `${mine.toFixed(0)}% of the fight you went 2.5 s or more without casting anything; them: ${theirs.toFixed(0)}%. Pre-cast while moving and keep a global cooldown rolling.`,
+      value: me.activePct != null ? me.perSec * (mine - theirs) / 100 : null });
+  }
+
+  // 11. Åbning: de første casts
+  const firstOf = ev => (ev || []).slice(0, 6).map(([, id]) => id);
+  const best1 = tops.find(t => t.ev && t.ev.length);
+  if (best1 && me.ev && me.ev.length) {
+    const a = firstOf(me.ev), b = firstOf(best1.ev);
+    if (a.join() !== b.join()) out.push({ kind: 'opener', icon: '', title: 'Opener',
+      text: `Your first casts: ${a.map(nameOf).join(' → ')}. ${best1.rk ? best1.rk.name : 'The best'}: ${b.map(id => (best1.names && best1.names[id] ? best1.names[id][0] : nameOf(id))).join(' → ')}.`, value: null });
+  }
+  out.sort((x, y) => (y.value || 0) - (x.value || 0));
+  return out;
 }
 
 // GitHub-jobbet (tools/fetch.mjs) bruger de samme udregninger
-if (typeof module !== 'undefined') module.exports = { summarize, gearInfo };
+if (typeof module !== 'undefined') module.exports = { summarize, gearInfo, tableAbilities };
