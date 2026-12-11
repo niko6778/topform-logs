@@ -139,13 +139,25 @@ async function findLogs() {
   return found;
 }
 // Andre logs fra de samme uploadere (og guilden, hvis loggen er lagt under en guild)
+// Guildens egen side (forever.warcraftlogs.com/guild/eu/pvp/topform) er hovedkilden: alle logs der lægges under guilden tages med.
+const GUILD = { name: 'Topform', server: 'pvp', region: 'eu' };
 async function discover(found) {
-  const owners = new Set(index.reports.map(r => r.owner).filter(Boolean));
-  const guilds = new Set(index.reports.map(r => r.guild).filter(Boolean));
-  if (!owners.size && !guilds.size) return;
+  if (!index.guildId) {
+    const g = await attempt('finding the guild', () => gql(`query($n:String,$s:String,$r:String) { guildData { guild(name:$n, serverSlug:$s, serverRegion:$r) { id name } } }`,
+      { n: GUILD.name, s: GUILD.server, r: GUILD.region }, 2));
+    const guild = g && g.guildData && g.guildData.guild;
+    if (guild) { index.guildId = guild.id; console.log(`Guild ${guild.name}: ${guild.id}`); } else console.log('Guild not found through the API – using links and uploaders instead');
+  }
   const since = Date.now() - DISCOVER_DAYS * 864e5;
-  const parts = [...[...owners].map((id, i) => `u${i}: reports(userID:${id}, startTime:${since}, limit:50) { data { code startTime endTime } }`),
-    ...[...guilds].map((id, i) => `g${i}: reports(guildID:${id}, startTime:${since}, limit:50) { data { code startTime endTime } }`)];
+  if (index.guildId) {
+    const d = await gql(`{ reportData { reports(guildID:${index.guildId}, startTime:${since}, limit:100) { data { code } } } }`, {}, 2);
+    const list = ((d.reportData.reports && d.reportData.reports.data) || []).filter(r => !index.rejected.includes(r.code));
+    for (const r of list) found.set(r.code, 'forever.warcraftlogs.com'); // guildens egne logs: altid med
+    console.log(`Guild logs (last ${DISCOVER_DAYS} days): ${list.length}`);
+  }
+  const owners = new Set(index.reports.map(r => r.owner).filter(Boolean));
+  if (!owners.size) return;
+  const parts = [...owners].map((id, i) => `u${i}: reports(userID:${id}, startTime:${since}, limit:50) { data { code startTime endTime } }`);
   const d = await gql(`{ reportData { ${parts.join('\n')} } }`, {}, parts.length * 2);
   const cands = Object.values(d.reportData).flatMap(x => (x && x.data) || []).filter(r => !found.has(r.code) && !index.rejected.includes(r.code));
   if (!cands.length) return;

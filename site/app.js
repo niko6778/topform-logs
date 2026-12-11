@@ -30,6 +30,31 @@ function buildPlayers() {
     p.spec = p.kills[0].spec;
   }
 }
+// Hold: 40-mand, 20-mand A/B, 10-mand. Et raid hører til det hold, hvis spillere det deler flest af (fra ældst til nyest).
+// Et 20-mands raid der fortsætter dagen efter, får samme hold, fordi det er de samme spillere.
+let TEAMS = [];
+function buildTeams() {
+  TEAMS = [];
+  const sizeOf = r => Math.max(0, ...r.kills.map(k => k.size || 0)) || Object.keys(r.chars || {}).length;
+  for (const rep of IDX.reports.slice().sort((a, b) => a.start - b.start)) {
+    const size = sizeOf(rep), cap = size > 25 ? 40 : size > 12 ? 20 : 10;
+    const names = Object.keys(rep.chars || {});
+    let best = null, bestShare = 0;
+    for (const t of TEAMS.filter(t => t.cap === cap)) {
+      const share = names.filter(n => t.roster.has(n)).length / Math.max(1, Math.min(names.length, t.roster.size));
+      if (share > bestShare) { best = t; bestShare = share; }
+    }
+    if (!best || bestShare < 0.4) TEAMS.push(best = { cap, roster: new Set(), reps: [] });
+    names.forEach(n => best.roster.add(n));
+    best.reps.push(rep); rep.team = best;
+  }
+  for (const cap of [40, 20, 10]) {
+    const ts = TEAMS.filter(t => t.cap === cap);
+    ts.forEach((t, i) => { t.name = `${cap}-man` + (ts.length > 1 ? ' ' + String.fromCharCode(65 + i) : ''); });
+  }
+  TEAMS.forEach(t => { t.reps.reverse(); t.last = t.reps[0].start; });
+  TEAMS.sort((a, b) => b.cap - a.cap || a.name.localeCompare(b.name));
+}
 const nameTag = p => `<span class="cls-dot" style="--cls:${CLASS_COLOR[p.cls] || '#888'}"></span><b>${esc(p.name)}</b> <span class="muted small">${esc(p.spec || '')} ${esc(p.cls || '')}</span>`;
 const parse = v => `<b style="color:${parseColor(v)}">${v == null ? '–' : Math.floor(v)}</b>`;
 
@@ -63,6 +88,8 @@ function wireSearch(form) {
 }
 
 // ---------- Sider ----------
+const LIVE = 6 * 3600e3;
+const raidLine = r => `<a class="line" href="${link({ r: r.code })}"><b>${esc(r.zone || r.title)}</b>${Date.now() - r.start < LIVE ? ' <span class="pill info">live</span>' : ''}<span class="muted small">${when(r.start)} · ${r.kills.length} ${r.kills.length === 1 ? 'boss' : 'bosses'}${r.wipes ? `, ${r.wipes} wipes` : ''}</span><span class="spacer"></span><span class="muted small">${esc(r.title)}</span></a>`;
 function viewHome() {
   const mine = PLAYERS.get(localStorage.getItem('topform.me'));
   return `<div class="hero"><h1>Find your character</h1>
@@ -70,7 +97,9 @@ function viewHome() {
       <form class="big-search"><input type="text" class="search" placeholder="Character name" aria-label="Character name" autocomplete="off"><div class="hits" hidden></div></form>
       ${mine ? `<p>Last time: <a href="${link({ p: mine.name })}">${esc(mine.name)}</a></p>` : ''}
     </div>
-    ${IDX.reports.length ? `<div class="card"><h4>Raids</h4>${IDX.reports.map(r => `<a class="line" href="${link({ r: r.code })}"><b>${esc(r.zone || r.title)}</b><span class="muted small">${when(r.start)} · ${r.kills.length} ${r.kills.length === 1 ? 'boss' : 'bosses'} killed</span><span class="spacer"></span><span class="muted small">${esc(r.title)}</span></a>`).join('')}</div>`
+    ${IDX.reports.length ? `<div class="teams">${TEAMS.map(t => `<div class="card"><div class="row"><h3>${esc(t.name)}</h3><span class="muted small">${t.reps.length} raid${t.reps.length > 1 ? 's' : ''} · ${t.roster.size} raiders</span></div>
+        ${t.reps.slice(0, 8).map(raidLine).join('')}
+        ${t.reps.length > 8 ? `<details><summary class="small muted">Older raids (${t.reps.length - 8})</summary>${t.reps.slice(8).map(raidLine).join('')}</details>` : ''}</div>`).join('')}</div>`
       : `<div class="card"><p class="empty">No raids here yet. They show up within an hour or two of the log being posted in #logs on Discord.</p></div>`}
     ${IDX.updated ? `<p class="small muted" style="text-align:center">Last updated ${new Date(IDX.updated).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}</p>` : ''}`;
 }
@@ -79,15 +108,84 @@ function viewRaider(p) {
   localStorage.setItem('topform.me', p.name);
   const groups = [];
   for (const k of p.kills) { let g = groups.find(x => x.rep === k.rep); if (!g) groups.push(g = { rep: k.rep, kills: [] }); g.kills.push(k); }
-  return `<div class="row head-row"><div><h2 style="color:${CLASS_COLOR[p.cls] || 'inherit'}">${esc(p.name)}</h2><div class="muted small">${esc(p.spec || '')} ${esc(p.cls || '')}</div></div><span class="spacer"></span><button class="btn small" data-act="share">🔗 Share</button></div>
+  const parsed = p.kills.filter(k => k.p != null).slice().reverse(); // ældst først
+  const half = Math.floor(parsed.length / 2);
+  const early = half >= 2 ? mean(parsed.slice(0, half).map(k => k.p)) : null, late = half >= 2 ? mean(parsed.slice(half).map(k => k.p)) : null;
+  const teams = [...new Set(p.kills.map(k => k.rep.team && k.rep.team.name).filter(Boolean))];
+  return `<div class="row head-row"><div><h2 style="color:${CLASS_COLOR[p.cls] || 'inherit'}">${esc(p.name)}</h2><div class="muted small">${esc(p.spec || '')} ${esc(p.cls || '')}${teams.length ? ' · ' + teams.map(esc).join(', ') : ''}</div></div><span class="spacer"></span><button class="btn small" data-act="share">🔗 Share</button></div>
     <div class="stats">
       <div class="stat"><div class="label">Average parse</div><div class="stat-v">${parse(p.avg)}</div></div>
       <div class="stat"><div class="label">Best parse</div><div class="stat-v">${parse(p.best)}</div></div>
       <div class="stat"><div class="label">Boss kills</div><div class="stat-v">${p.kills.length}</div></div>
+      ${late != null ? `<div class="stat"><div class="label">Trend</div><div class="stat-v"><b class="${late >= early ? 'ok-txt' : 'bad-txt'}">${late >= early ? '▲' : '▼'} ${Math.abs(late - early).toFixed(0)}</b></div><div class="small muted">latest half vs first half</div></div>` : ''}
     </div>
-    ${groups.map(g => `<div class="card"><div class="row"><h3>${esc(g.rep.zone || g.rep.title)}</h3><span class="muted small">${when(g.rep.start)}</span><span class="spacer"></span><a class="small" href="${link({ r: g.rep.code })}">Whole raid</a></div>
-      ${g.kills.slice().reverse().map(k => `<a class="line" href="${link({ p: p.name, r: g.rep.code, f: k.f.id })}"><span class="pnum">${parse(k.p)}</span><b>${esc(k.f.name)}</b><span class="muted small">${esc(k.spec || '')}</span><span class="spacer"></span><span class="num">${fmt(k.a)} <span class="muted small">${unitOf(k)}</span></span></a>`).join('')}</div>`).join('')}
+    ${progressCard(p, parsed)}
+    <div id="tips"></div>
+    ${groups.map(g => `<div class="card"><div class="row"><h3>${esc(g.rep.zone || g.rep.title)}</h3><span class="muted small">${when(g.rep.start)}${g.rep.team ? ' · ' + esc(g.rep.team.name) : ''}</span><span class="spacer"></span><a class="small" href="${link({ r: g.rep.code })}">Whole raid</a></div>
+      ${g.kills.slice().reverse().map(k => `<a class="line" href="${link({ p: p.name, r: g.rep.code, f: k.f.id })}"><span class="pnum">${parse(k.p)}</span><b>${esc(k.f.name)}</b><span class="muted small">${esc(k.spec || '')}${k.r ? ` · #${k.r.toLocaleString('en-US')} in the world` : ''}</span><span class="spacer"></span><span class="num">${fmt(k.a)} <span class="muted small">${unitOf(k)}</span></span></a>`).join('')}</div>`).join('')}
     <p class="small muted">The number first on each line is the parse: how many percent of players of the same spec you beat. Click a boss to see what to improve.</p>`;
+}
+
+// Kurve over parses (ældst til venstre) med glidende gennemsnit, og fremgang pr. boss
+function progressCard(p, parsed) {
+  if (parsed.length < 2) return '';
+  const W = 640, H = 170, L = 30, R = 10, T = 10, B = 24;
+  const x = i => L + (parsed.length === 1 ? 0 : i / (parsed.length - 1) * (W - L - R)), y = v => T + (100 - v) / 100 * (H - T - B);
+  const avg = parsed.map((_, i) => mean(parsed.slice(Math.max(0, i - 4), i + 1).map(k => k.p)));
+  const nights = [];
+  parsed.forEach((k, i) => { if (!i || k.rep !== parsed[i - 1].rep) nights.push(i); });
+  const svg = `<svg viewBox="0 0 ${W} ${H}" class="curve" role="img" aria-label="Parse per kill over time">
+    ${[0, 25, 50, 75, 100].map(v => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" class="grid"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${v}</text>`).join('')}
+    ${nights.map(i => `<line x1="${x(i)}" x2="${x(i)}" y1="${T}" y2="${H - B}" class="night"/><text x="${x(i) + 3}" y="${H - 8}">${esc(when(parsed[i].rep.start))}</text>`).join('')}
+    <polyline class="avg" points="${avg.map((v, i) => `${x(i)},${y(v)}`).join(' ')}"/>
+    ${parsed.map((k, i) => `<a href="${link({ p: p.name, r: k.rep.code, f: k.f.id })}"><circle cx="${x(i)}" cy="${y(k.p)}" r="4.5" fill="${parseColor(k.p)}"><title>${esc(k.f.name)} – ${Math.floor(k.p)} (${esc(when(k.rep.start))})</title></circle></a>`).join('')}
+  </svg>`;
+  const bosses = new Map();
+  for (const k of parsed) (bosses.get(k.f.enc) || bosses.set(k.f.enc, []).get(k.f.enc)).push(k);
+  const rows = [...bosses.values()].filter(ks => ks.length);
+  return `<div class="card"><h3>Progress</h3><p class="small muted" style="margin:2px 0 8px">Every kill, oldest to the left. The line is the average of your last 5 kills. Click a dot to open that fight.</p>${svg}
+    <div class="table-wrap"><table><thead><tr><th>Boss</th><th class="num">Kills</th><th class="num">First</th><th class="num">Latest</th><th class="num">Best</th><th class="num">Change</th><th class="num">${unitOf(rows[0][0])} first → latest</th></tr></thead><tbody>
+    ${rows.map(ks => { const a = ks[0], z = ks[ks.length - 1], best = Math.max(...ks.map(k => k.p));
+      return `<tr><td>${esc(a.f.name)}</td><td class="num">${ks.length}</td><td class="num">${parse(a.p)}</td><td class="num">${parse(z.p)}</td><td class="num">${parse(best)}</td>
+        <td class="num">${ks.length > 1 ? `<b class="${z.p >= a.p ? 'ok-txt' : 'bad-txt'}">${z.p >= a.p ? '+' : '−'}${Math.abs(z.p - a.p).toFixed(0)}</b>` : '<span class="muted">–</span>'}</td>
+        <td class="num">${fmt(a.a)} → ${fmt(z.a)}</td></tr>`; }).join('')}</tbody></table></div></div>`;
+}
+
+// Generelle råd: kør coachen på de seneste kills og vis det, der går igen
+async function fillTips(p, my) {
+  const box = $('tips'); if (!box) return;
+  const recent = p.kills.slice(0, 8);
+  box.innerHTML = '<div class="card"><h3>How to get better</h3><p class="muted small">Reading your latest fights…</p></div>';
+  const res = await Promise.all(recent.map(async k => {
+    const data = await getJson(`fights/${k.rep.code}-${k.f.id}.json`).catch(() => null);
+    const d = data && data.players[p.name]; if (!d) return null;
+    const [pe, w] = await Promise.all([getJson(`peers/${topKey(k.f, d)}-b${band(k)}.json`).catch(() => null), getJson(`tops/${topKey(k.f, d)}.json`).catch(() => null)]);
+    const pick = [pe, w].find(f => f && f.v === 2 && f.tops && f.tops.length);
+    const me = unpack(d.s);
+    return { k, d, me, tops: pick ? pick.tops.map(unpack) : [] };
+  }));
+  if (my !== seq) return;
+  const got = res.filter(Boolean), compared = got.filter(r => r.tops.length);
+  if (!got.length) { box.innerHTML = ''; return; }
+  const tips = new Map();
+  for (const r of compared) for (const a of coach(r.me, r.tops, { unit: unitOf(r.k), role: r.d.role })) {
+    const t = tips.get(a.title) || tips.set(a.title, { ...a, n: 0, value: 0, fights: [] }).get(a.title);
+    t.n++; t.value += a.value || 0; t.fights.push(r.k);
+  }
+  const list = [...tips.values()].filter(t => t.n >= Math.min(2, compared.length)).sort((a, b) => b.n - a.n || b.value - a.value).slice(0, 8);
+  // Gear: fra det nyeste kill
+  const latest = got[0], gearTodo = latest.tops.length ? compareGear(latest.me, latest.tops).filter(r => r.todo) : [];
+  const ilvls = got.map(r => r.me.gear && r.me.gear.ilvl).filter(Boolean);
+  const act = got.map(r => r.me.activePct).filter(x => x != null);
+  box.innerHTML = `<div class="card"><h3>How to get better</h3>
+    ${compared.length ? `<p class="small muted" style="margin:2px 0 8px">Things that come up again and again in your last ${compared.length} compared kill${compared.length === 1 ? '' : 's'}, against players at your level (or the world top when those are not fetched yet).</p>` : ''}
+    ${list.length ? `<ol class="coach">${list.map(t => `<li class="k-${t.kind}">${t.icon ? abilityIcon(t) : '<span class="ab-icon k-dot"></span>'}<div><b>${esc(t.title)}</b>
+      <p>In ${t.n} of ${compared.length} fights (${[...new Set(t.fights.map(k => k.f.name))].slice(0, 3).map(esc).join(', ')}). Example: ${esc(tips.get(t.title).text)}</p></div>
+      ${t.value > 0 ? `<span class="gain">+${fmt(t.value / t.n)} ${unitOf(t.fights[0])}</span>` : '<span></span>'}</li>`).join('')}</ol>`
+      : compared.length ? '<p class="ok-txt">No repeated problems – your fights look like theirs. Check each boss for the small things.</p>' : '<p class="muted">The players to compare with are still being fetched. Check back in an hour or two.</p>'}
+    ${gearTodo.length ? `<h4>Gear (from your latest kill)</h4><ul class="hit">${gearTodo.map(r => `<li><b>${esc(r.name)}:</b> ${esc(r.todo)}</li>`).join('')}</ul>` : ''}
+    ${ilvls.length > 1 || act.length > 1 ? `<p class="small muted">${ilvls.length > 1 ? `Item level: ${fmt1(ilvls[ilvls.length - 1])} → ${fmt1(ilvls[0])}. ` : ''}${act.length > 1 ? `Active time, average: ${pct(mean(act))}.` : ''}</p>` : ''}
+  </div>`;
 }
 
 function viewRaid(rep) {
@@ -146,16 +244,17 @@ let seq = 0, lastHash = '';
 async function route() {
   const my = ++seq, h = new URLSearchParams(location.hash.slice(1)), v = $('view');
   const rep = IDX.reports.find(r => r.code === h.get('r')), p = PLAYERS.get(h.get('p')), f = rep && rep.kills.find(x => x.id === +h.get('f'));
-  let html;
+  let html, after = null;
   try {
     if (p && f) { if (!v.querySelector('.seg')) v.innerHTML = '<p class="empty">Loading…</p>'; html = await viewBoss(p, rep, f, h.get('c')); }
-    else if (p) html = viewRaider(p);
+    else if (p) { html = viewRaider(p); after = () => fillTips(p, my); }
     else if (rep) html = viewRaid(rep);
     else html = (h.get('p') ? `<p class="empty">No raider called “${esc(h.get('p'))}” in Topform's logs.</p>` : '') + viewHome();
   } catch (e) { console.error(e); html = '<p class="empty">Could not load this page. Check your connection and reload.</p>'; }
   if (my !== seq) return;
   const sameBoss = location.hash.replace(/&?c=\w+/, '') === lastHash.replace(/&?c=\w+/, '');
   v.innerHTML = html; if (!sameBoss) window.scrollTo(0, 0);
+  if (after) after();
   lastHash = location.hash;
   document.title = p ? `${p.name} · Topform Logs` : 'Topform Logs';
   const big = v.querySelector('.big-search');
@@ -173,4 +272,4 @@ document.addEventListener('change', e => { if (e.target.dataset.change === 'pick
 $('theme').addEventListener('click', () => { const r = document.documentElement; r.dataset.theme = r.dataset.theme === 'dark' ? 'light' : 'dark'; localStorage.setItem('topform.theme', r.dataset.theme); });
 document.documentElement.dataset.theme = localStorage.getItem('topform.theme') || 'dark';
 wireSearch($('top-search'));
-getJson('index.json').then(i => { if (i) IDX = i; buildPlayers(); return route(); }).catch(() => { $('view').innerHTML = '<p class="empty">Could not load the raids. Reload the page to try again.</p>'; });
+getJson('index.json').then(i => { if (i) IDX = i; buildPlayers(); buildTeams(); return route(); }).catch(() => { $('view').innerHTML = '<p class="empty">Could not load the raids. Reload the page to try again.</p>'; });
