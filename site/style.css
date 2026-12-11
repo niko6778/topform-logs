@@ -295,3 +295,10 @@ details summary { cursor: pointer; padding: 6px 0; }
 .split { display: inline-block; width: 70px; height: 7px; border-radius: 4px; background: var(--info-bg); vertical-align: middle; overflow: hidden; }
 .split i { display: block; height: 100%; background: var(--warn); }
 h2.section { font-size: 17px; margin: 22px 0 10px; }
+/* Kurve gennem kampen */
+.curve .you { fill: none; stroke: var(--accent); stroke-width: 2.5; }
+.curve .you-dot { fill: var(--accent); stroke: var(--card); stroke-width: 1; }
+.curve .them { fill: none; stroke: var(--muted); stroke-width: 2; stroke-dasharray: 5 4; }
+.curve .low { fill: var(--bad); opacity: .12; }
+.you-key { color: var(--accent); font-weight: 700; }
+.them-key { color: var(--muted); font-weight: 700; border-bottom: 2px dashed var(--muted); }

@@ -169,7 +169,7 @@ function viewPlayer(rep, A) {
         <td><a href="https://www.warcraftlogs.com/reports/${esc(t.code)}#fight=${t.fight.id}&source=${t.actor.id}" target="_blank" rel="noopener">log ↗</a></td></tr>`).join('')}</tbody></table>
       ${groups[other].length ? `<p class="small" style="margin:10px 0 0"><a href="#" data-group="${other}">Compare with ${label[other].toLowerCase()} instead →</a></p>` : ''}</div>`;
 
-  return header + diffCard + coachCard + gearCard(me, tops, label[group].toLowerCase()) + abilTable + aurasCard + castsCard + timelineCard(me, tops.find(t => t.ev && t.ev.length), fight) + whoCard;
+  return header + diffCard + coachCard + curveCard(me, tops, unit, label[group].toLowerCase()) + gearCard(me, tops, label[group].toLowerCase()) + abilTable + aurasCard + castsCard + timelineCard(me, tops.find(t => t.ev && t.ev.length), fight) + whoCard;
 }
 
 // Når der ingen at sammenligne med er: vis bare spillerens egne tal
@@ -334,4 +334,81 @@ function raidCompareCard(ours, rep, f, file) {
     ${notes.length ? `<ul class="notes">${notes.slice(0, 8).map(n => `<li>${n}</li>`).join('')}</ul>` : '<p class="ok-txt">Your setup and damage spread look like theirs.</p>'}
     ${table}${targets}${comp}
     <p class="small muted">Their logs: ${kills.map(k => `<a href="https://www.warcraftlogs.com/reports/${esc(k.code)}#fight=${k.fightID}" target="_blank" rel="noopener">${esc(k.guild)} ↗</a>`).join(' · ')}</p></div>`;
+}
+
+// ---------- Kurve gennem kampen: hvornår falder du af i forhold til dem? ----------
+// Groft regnet: hvert cast tæller med det, spellen gør i gennemsnit pr. cast (DoTs og HoTs tælles når de castes).
+// Auto attacks og procs (uden casts) fordeles jævnt. Kampene deles i lige store bidder, så forskellige kamplængder kan sammenlignes.
+const BUCKETS = 12;
+function fightCurve(s) {
+  if (!s.ev || !s.ev.length) return null;
+  const durMs = s.dur * 1000, bucketSec = s.dur / BUCKETS;
+  const perCast = new Map(), castIds = new Set(s.ev.map(([, id]) => id));
+  for (const a of s.abil) if (a.uses && !String(a.key).startsWith('pet:')) perCast.set(a.id, (perCast.get(a.id) || 0) + a.total / a.uses);
+  const counted = s.abil.filter(a => perCast.has(a.id) && castIds.has(a.id) && !String(a.key).startsWith('pet:')).reduce((x, a) => x + a.total, 0);
+  const base = Math.max(0, s.total - counted) / BUCKETS; // auto attacks, procs, pets
+  const amount = Array(BUCKETS).fill(base), casts = Array.from({ length: BUCKETS }, () => new Map());
+  for (const [t, id] of s.ev) {
+    const b = Math.min(BUCKETS - 1, Math.max(0, Math.floor(t / durMs * BUCKETS)));
+    amount[b] += perCast.get(id) || 0;
+    casts[b].set(id, (casts[b].get(id) || 0) + 1);
+  }
+  return { rate: amount.map(a => a / bucketSec), casts, bucketSec, perCast };
+}
+function curveCard(me, tops, unit, who) {
+  const mine = fightCurve(me);
+  const theirs = tops.map(fightCurve).filter(Boolean);
+  if (!mine || !theirs.length) return '';
+  const avgRate = mine.rate.map((_, i) => mean(theirs.map(c => c.rate[i])));
+  const ratio = mine.rate.map((v, i) => (avgRate[i] ? v / avgRate[i] : 1));
+  const smooth = ratio.map((_, i) => mean(ratio.slice(Math.max(0, i - 1), i + 2)));
+  const third = Math.floor(BUCKETS / 3);
+  const early = mean(ratio.slice(0, third)), late = mean(ratio.slice(-third));
+  const at = i => secs(i / BUCKETS * me.dur * 1000);
+  // Svageste stræk (3 bidder)
+  let worst = 0;
+  for (let i = 0; i <= BUCKETS - 3; i++) if (mean(ratio.slice(i, i + 3)) < mean(ratio.slice(worst, worst + 3))) worst = i;
+  const W = [worst, worst + 1, worst + 2];
+  const fall = smooth.findIndex((v, i) => i >= 2 && v < early - 0.15 && mean(smooth.slice(i)) < early - 0.1);
+
+  // Hvorfor: casts pr. minut i det svage stræk, dig mod dem og mod dig selv i starten
+  const cpm = (c, idx, id) => idx.reduce((a, i) => a + (c.casts[i].get(id) || 0), 0) / (idx.length * c.bucketSec / 60);
+  const firstIdx = [...Array(third).keys()].filter(i => !W.includes(i));
+  const ids = new Set([...W.flatMap(i => [...mine.casts[i].keys()]), ...theirs.flatMap(c => W.flatMap(i => [...c.casts[i].keys()]))]);
+  const nameOf = id => (me.abilityById && me.abilityById.get(id)) || (tops.find(t => t.abilityById && t.abilityById.get(id)) || { abilityById: new Map() }).abilityById.get(id) || { name: '#' + id };
+  const reasons = [...ids].map(id => {
+    const my = cpm(mine, W, id), them = mean(theirs.map(c => cpm(c, W, id))), myStart = firstIdx.length ? cpm(mine, firstIdx, id) : null;
+    const per = mine.perCast.get(id) || mean(theirs.map(c => c.perCast.get(id) || 0));
+    return { id, ab: nameOf(id), my, them, myStart, value: (them - my) * per / 60 };
+  }).filter(r => r.value > 0.5 && r.them - r.my > 0.3).sort((a, b) => b.value - a.value).slice(0, 4);
+  const myCastsW = W.reduce((a, i) => a + [...mine.casts[i].values()].reduce((x, y) => x + y, 0), 0) / (3 * mine.bucketSec / 60);
+  const myCastsStart = firstIdx.length ? firstIdx.reduce((a, i) => a + [...mine.casts[i].values()].reduce((x, y) => x + y, 0), 0) / (firstIdx.length * mine.bucketSec / 60) : null;
+  const themCastsW = mean(theirs.map(c => W.reduce((a, i) => a + [...c.casts[i].values()].reduce((x, y) => x + y, 0), 0) / (3 * c.bucketSec / 60)));
+
+  // Resumé i klar tekst
+  const pctTxt = v => Math.round(v * 100) + '%';
+  const lines = [];
+  if (early - late > 0.12) lines.push(`You start strong – <b>${pctTxt(early)}</b> of their ${unit} in the first third – but end at <b>${pctTxt(late)}</b> in the last third.` + (fall > 0 ? ` The drop starts around <b>${at(fall)}</b>.` : ''));
+  else if (late - early > 0.12) lines.push(`You start slow – <b>${pctTxt(early)}</b> of their ${unit} in the first third – and catch up to <b>${pctTxt(late)}</b> at the end. Look at your opener and pre-pots.`);
+  else lines.push(`You stay at about <b>${pctTxt(mean(ratio))}</b> of their ${unit} the whole fight – no clear drop.`);
+  lines.push(`Your weakest part is <b>${at(worst)}–${at(worst + 3)}</b>, at ${pctTxt(mean(ratio.slice(worst, worst + 3)))} of their ${unit}.`);
+  if (themCastsW - myCastsW > 3) lines.push(`There you cast ${myCastsW.toFixed(0)} spells a minute, they cast ${themCastsW.toFixed(0)}` + (myCastsStart && myCastsStart - myCastsW > 3 ? `, and you yourself cast ${myCastsStart.toFixed(0)} a minute early in the fight. You slow down – out of mana, moving, or waiting?` : '.'));
+  for (const r of reasons) lines.push(`<b>${esc(r.ab.name)}</b>: ${r.my.toFixed(1)} casts a minute there, they ${r.them.toFixed(1)}` + (r.myStart != null && r.myStart - r.my > 0.5 ? ` (you did ${r.myStart.toFixed(1)} a minute at the start)` : '') + ` – about <span class="gain">+${fmt(r.value)} ${unit}</span> in that part.`);
+
+  // Graf
+  const Wd = 640, H = 190, L = 44, R = 10, T = 12, B = 24;
+  const maxV = Math.max(...mine.rate, ...avgRate) * 1.1 || 1;
+  const x = i => L + (i + 0.5) / BUCKETS * (Wd - L - R), y = v => T + (1 - v / maxV) * (H - T - B);
+  const path = arr => arr.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
+  const bw = (Wd - L - R) / BUCKETS;
+  const svg = `<svg viewBox="0 0 ${Wd} ${H}" class="curve" role="img" aria-label="${unit} through the fight, you and ${esc(who)}">
+    ${ratio.map((r, i) => (r < Math.min(0.85, mean(ratio) - 0.1) ? `<rect x="${L + i * bw}" y="${T}" width="${bw}" height="${H - T - B}" class="low"><title>${at(i)}–${at(i + 1)}: ${pctTxt(r)} of their ${unit}</title></rect>` : '')).join('')}
+    ${[0, 0.5, 1].map(f => `<line x1="${L}" x2="${Wd - R}" y1="${y(maxV * f)}" y2="${y(maxV * f)}" class="grid"/><text x="${L - 6}" y="${y(maxV * f) + 4}" text-anchor="end">${fmt(maxV * f)}</text>`).join('')}
+    ${[0, 3, 6, 9, 12].map(i => `<text x="${L + i * bw}" y="${H - 6}" text-anchor="middle">${at(i)}</text>`).join('')}
+    <path d="${path(avgRate)}" class="them"/><path d="${path(mine.rate)}" class="you"/>
+    ${mine.rate.map((v, i) => `<circle cx="${x(i)}" cy="${y(v)}" r="3" class="you-dot"><title>${at(i)}–${at(i + 1)}: you ${fmt(v)}, them ${fmt(avgRate[i])} ${unit}</title></circle>`).join('')}
+  </svg>`;
+  return `<div class="card"><h3>Through the fight</h3>
+    <p class="small muted" style="margin:2px 0 8px">Rough ${unit} through the fight: <span class="you-key">you</span> and <span class="them-key">${esc(who)}</span> (their fights stretched to your length). Red = where you fall further behind than usual. Estimated from casts, so short spikes are smoothed out.</p>
+    ${svg}<ul class="notes">${lines.map(l => `<li>${l}</li>`).join('')}</ul></div>`;
 }
