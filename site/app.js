@@ -42,6 +42,8 @@ function buildTeams() {
   for (const rep of IDX.reports.slice().sort((a, b) => a.start - b.start)) {
     const size = sizeOf(rep), cap = size > 25 ? 40 : size > 12 ? 20 : 10;
     const names = Object.keys(rep.chars || {});
+    // Pugs: én samlet gruppe, kun Topforms spillere er med i dataene
+    if (rep.pug) { let pg = TEAMS.find(t => t.pug); if (!pg) TEAMS.push(pg = { name: 'Pugs', pug: true, cap: 0, roster: new Set(), reps: [], leaders: [] }); names.forEach(n => pg.roster.add(n)); pg.reps.push(rep); rep.team = pg; continue; }
     let best = named.find(t => (t.cfg.reports || []).includes(rep.code));
     if (!best) {
       const hits = named.filter(t => (t.cfg.size || 20) === cap).map(t => ({ t, n: names.filter(n => t.keys.has(nameKey(n))).length })).filter(x => x.n).sort((a, b) => b.n - a.n);
@@ -116,7 +118,7 @@ function wireSearch(form) {
 
 // ---------- Sider ----------
 const LIVE = 6 * 3600e3;
-const raidLine = r => `<a class="line" href="${link({ r: r.code })}"><b>${esc(r.zone || r.title)}</b>${Date.now() - r.start < LIVE ? ' <span class="pill info">live</span>' : ''}<span class="muted small">${when(r.start)} · ${r.kills.length} ${r.kills.length === 1 ? 'boss' : 'bosses'}${r.wipes ? `, ${r.wipes} wipes` : ''}</span><span class="spacer"></span><span class="muted small">${esc(r.title)}</span></a>`;
+const raidLine = r => `<a class="line" href="${link({ r: r.code })}"><b>${esc(r.zone || r.title)}</b>${Date.now() - r.start < LIVE ? ' <span class="pill info">live</span>' : ''}<span class="muted small">${when(r.start)} · ${r.kills.length} ${r.kills.length === 1 ? 'boss' : 'bosses'}${r.wipes ? `, ${r.wipes} wipes` : ''}</span><span class="spacer"></span><span class="muted small">${r.pug ? 'Topform: ' + esc(Object.keys(r.chars || {}).join(', ')) : esc(r.title)}</span></a>`;
 function viewHome() {
   const mine = PLAYERS.get(localStorage.getItem('topform.me'));
   return `<div class="hero"><h1>Find your character</h1>
@@ -124,7 +126,7 @@ function viewHome() {
       <form class="big-search"><input type="text" class="search" placeholder="Character name" aria-label="Character name" autocomplete="off"><div class="hits" hidden></div></form>
       ${mine ? `<p>Last time: <a href="${link({ p: mine.name })}">${esc(mine.name)}</a></p>` : ''}
     </div>
-    ${IDX.reports.length ? teamSections(t => `<div class="card"><div class="row"><h3>${esc(t.name)}</h3><span class="muted small">${/^\d/.test(t.name) ? '' : t.cap + '-man · '}${t.reps.length} raid${t.reps.length > 1 ? 's' : ''} · ${t.roster.size} raiders${t.parent ? ` · mostly from ${esc(t.parent)}` : ''}${t.leaders.length ? ` · raid leaders: ${t.leaders.map(n => PLAYERS.has(n) ? `<a href="${link({ p: n })}">${esc(n)}</a>` : esc(n)).join(', ')}` : ''}</span></div>
+    ${IDX.reports.length ? teamSections(t => `<div class="card"><div class="row"><h3>${esc(t.name)}</h3><span class="muted small">${t.pug ? 'raids with other guilds · ' : /^\d/.test(t.name) ? '' : t.cap + '-man · '}${t.reps.length} raid${t.reps.length > 1 ? 's' : ''} · ${t.roster.size} ${t.pug ? 'Topform raiders' : 'raiders'}${t.parent ? ` · mostly from ${esc(t.parent)}` : ''}${t.leaders.length ? ` · raid leaders: ${t.leaders.map(n => PLAYERS.has(n) ? `<a href="${link({ p: n })}">${esc(n)}</a>` : esc(n)).join(', ')}` : ''}</span></div>
         ${t.reps.slice(0, 8).map(raidLine).join('')}
         ${t.reps.length > 8 ? `<details><summary class="small muted">Older raids (${t.reps.length - 8})</summary>${t.reps.slice(8).map(raidLine).join('')}</details>` : ''}</div>`)
       : `<div class="card"><p class="empty">No raids here yet. They show up within an hour or two of the log being posted in #logs on Discord.</p></div>`}
@@ -222,7 +224,7 @@ function viewRaid(rep) {
     return { name, cls: ch.cls, spec: got[0] && got[0].spec, role: got.length ? order[got[0].role] : 2, ks, n: got.length, avg: ps.length ? mean(ps) : null };
   }).filter(r => r.n).sort((a, b) => a.role - b.role || (b.avg ?? -1) - (a.avg ?? -1));
   let last = -1;
-  return `<div class="row head-row"><div><h2>${esc(rep.zone || rep.title)}</h2><div class="muted small">${when(rep.start)} · ${rep.kills.length} kills, ${rep.wipes} wipes · <a href="https://${esc(rep.host)}/reports/${esc(rep.code)}" target="_blank" rel="noopener">Warcraft Logs ↗</a></div></div><span class="spacer"></span><button class="btn small" data-act="share">🔗 Share</button></div>
+  return `<div class="row head-row"><div><h2>${esc(rep.zone || rep.title)}${rep.pug ? ' <span class="pill info">pug – only Topform players shown</span>' : ''}</h2><div class="muted small">${when(rep.start)} · ${rep.kills.length} kills, ${rep.wipes} wipes · <a href="https://${esc(rep.host)}/reports/${esc(rep.code)}" target="_blank" rel="noopener">Warcraft Logs ↗</a></div></div><span class="spacer"></span><button class="btn small" data-act="share">🔗 Share</button></div>
     <div class="card table-wrap">${rows.length ? `<table class="raid-table"><thead><tr><th>Raider</th><th class="num">Avg</th>${rep.kills.map(f => `<th class="num" title="${esc(f.name)}">${esc(f.name.length > 14 ? f.name.slice(0, 13) + '…' : f.name)}</th>`).join('')}</tr></thead><tbody>
       ${rows.map(r => { const head = r.role !== last ? `<tr class="group"><td colspan="${2 + rep.kills.length}">${title[r.role]}</td></tr>` : ''; last = r.role;
         return head + `<tr><td><a class="plain" href="${link({ p: r.name })}">${nameTag(r)}</a></td><td class="num">${parse(r.avg)}</td>${r.ks.map((k, i) => `<td class="num">${k ? `<a class="parse" href="${link({ p: r.name, r: rep.code, f: rep.kills[i].id })}">${parse(k.p)}</a>` : ''}</td>`).join('')}</tr>`; }).join('')}
@@ -304,7 +306,7 @@ Promise.all([getJson('index.json'), fetch('teams.json?t=' + Date.now()).then(r =
 
 // Raid-siden: strats mod de hurtigste guilds på den valgte boss
 async function fillRaidCompare(rep, bossId, my) {
-  const box = $('raidcmp'); if (!box || !rep.kills.length) return;
+  const box = $('raidcmp'); if (!box || !rep.kills.length || rep.pug) return;
   const f = rep.kills.find(k => k.id === bossId) || rep.kills[rep.kills.length - 1];
   const [fight, file] = await Promise.all([getJson(`fights/${rep.code}-${f.id}.json`).catch(() => null), getJson(`raids/${f.enc}-${f.size || 0}-${f.diff || 0}.json`).catch(() => null)]);
   if (my !== seq) return;

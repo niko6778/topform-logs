@@ -119,7 +119,8 @@ async function playerTables(list, withEvents) {
 }
 
 // ---------- 1. Find logs ----------
-const knownNames = () => new Set(index.reports.flatMap(r => Object.keys(r.chars || {})));
+// Topforms spillere: alle fra guildens egne raids (ikke de fremmede i pugs)
+const knownNames = () => new Set(index.reports.filter(r => !r.pug).flatMap(r => Object.keys(r.chars || {})));
 async function findLogs() {
   const found = new Map(index.reports.map(r => [r.code, r.host]));
   const add = (text, host) => {
@@ -145,41 +146,51 @@ const GUILD = { name: 'Topform', server: 'pvp', region: 'eu' };
 // Raid-hold og deres raid leaders (site/teams.json – udgives også, så siden kan navngive holdene)
 const TEAMS_CFG = (() => { try { return JSON.parse(fs.readFileSync('site/teams.json', 'utf8')).teams || []; } catch { return []; } })();
 const nameKey = s => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ\s'’-]/g, '');
+// Hver raiders egne seneste logs (også pugs og raids uden for guilden), nogle få spillere pr. kørsel på skift.
+const SCAN_N = 12, SCAN_MS = 4 * 3600e3;
+const slug = s => String(s || '').toLowerCase().replace(/['’]/g, '').trim().replace(/\s+/g, '-');
+const serverOf = name => { for (const r of index.reports) { const c = r.chars && r.chars[name]; if (c && c.srv) return c.srv; } return null; };
 async function discover(found) {
-  if (!index.guildId) {
-    const g = await attempt('finding the guild', () => gql(`query($n:String,$s:String,$r:String) { guildData { guild(name:$n, serverSlug:$s, serverRegion:$r) { id name } } }`,
-      { n: GUILD.name, s: GUILD.server, r: GUILD.region }, 2));
-    const guild = g && g.guildData && g.guildData.guild;
-    if (guild) { index.guildId = guild.id; console.log(`Guild ${guild.name}: ${guild.id}`); } else console.log('Guild not found through the API – using links and uploaders instead');
-  }
   const since = Date.now() - DISCOVER_DAYS * 864e5;
-  if (index.guildId) {
-    const d = await gql(`{ reportData { reports(guildID:${index.guildId}, startTime:${since}, limit:100) { data { code } } } }`, {}, 2);
-    const list = ((d.reportData.reports && d.reportData.reports.data) || []).filter(r => !index.rejected.includes(r.code));
-    for (const r of list) found.set(r.code, 'forever.warcraftlogs.com'); // guildens egne logs: altid med
-    console.log(`Guild logs (last ${DISCOVER_DAYS} days): ${list.length}`);
-  }
-  // Logs fra dem der plejer at uploade, og logs hvor holdenes raid leaders er med (site/teams.json)
-  const owners = [...new Set(index.reports.map(r => r.owner).filter(Boolean))];
+  index.scan = index.scan || {};
+  index.pugs = index.pugs || [];
+  // Hvilket spil er WoW Forever? Det samme som de logs, der ligger på forever.warcraftlogs.com
+  const forever = (index.reports.find(r => /forever/.test(r.host) && r.exp) || {}).exp || null;
   const known = knownNames();
+  // Spillere at slå op: raid leaders altid, ellers dem der er længst tid siden
   const leaders = [...new Set(TEAMS_CFG.flatMap(t => t.leaders || []).map(l => [...known].find(n => nameKey(n) === nameKey(l)) || String(l).replace(/\s+/g, '')))];
+  const due = [...known].filter(n => !leaders.includes(n) && Date.now() - (index.scan[n] || 0) > SCAN_MS).sort((a, b) => (index.scan[a] || 0) - (index.scan[b] || 0));
+  const chars = [...leaders, ...due].slice(0, SCAN_N + leaders.length);
+  const owners = [...new Set(index.reports.map(r => r.owner).filter(Boolean))];
   const parts = owners.map((id, i) => `u${i}: reports(userID:${id}, startTime:${since}, limit:50) { data { code startTime endTime } }`);
-  const lparts = leaders.map((n, i) => `l${i}: character(name:${q(n)}, serverSlug:${q(GUILD.server)}, serverRegion:${q(GUILD.region)}) { recentReports(limit:25) { data { code startTime endTime } } }`);
-  if (!parts.length && !lparts.length) return;
-  const d = await gql(`{ ${parts.length ? `reportData { ${parts.join('\n')} }` : ''} ${lparts.length ? `characterData { ${lparts.join('\n')} }` : ''} }`, {}, parts.length * 2 + lparts.length * 2);
-  const lists = [...Object.values(d.reportData || {}), ...Object.values(d.characterData || {}).map(c => c && c.recentReports)];
-  if (lparts.length) console.log(`Raid leaders: ${leaders.map((n, i) => `${n} ${d.characterData && d.characterData['l' + i] ? '✓' : '(not found)'}`).join(', ')}`);
-  const cands = lists.flatMap(x => (x && x.data) || []).filter(r => r.startTime >= since - 864e5 && !found.has(r.code) && !index.rejected.includes(r.code));
-  if (!cands.length) return;
+  if (index.guildId) parts.push(`g: reports(guildID:${index.guildId}, startTime:${since}, limit:100) { data { code startTime endTime } }`);
+  const cparts = chars.map((n, i) => `c${i}: character(name:${q(n)}, serverSlug:${q(slug(serverOf(n)) || GUILD.server)}, serverRegion:${q(GUILD.region)}) { guilds { id name } recentReports(limit:10) { data { code startTime endTime } } }`);
+  if (!parts.length && !cparts.length) return;
+  const d = await gql(`{ ${parts.length ? `reportData { ${parts.join('\n')} }` : ''} ${cparts.length ? `characterData { ${cparts.join('\n')} }` : ''} }`, {}, parts.length * 2 + cparts.length * 3);
+  const rd = d.reportData || {}, cd = d.characterData || {};
+  chars.forEach((n, i) => { index.scan[n] = Date.now(); });
+  // Guilden findes gennem en spiller, der er medlem (opslaget på navn virkede ikke)
+  if (!index.guildId) for (const c of Object.values(cd)) { const g = c && (c.guilds || []).find(g => nameKey(g.name) === nameKey(GUILD.name)); if (g) { index.guildId = g.id; console.log(`Guild ${g.name}: ${g.id}`); break; } }
+  const guildCodes = new Set(((rd.g && rd.g.data) || []).map(r => r.code));
+  for (const code of guildCodes) if (!index.rejected.includes(code)) found.set(code, 'forever.warcraftlogs.com'); // guildens egne logs: altid med
+  if (rd.g) console.log(`Guild logs (last ${DISCOVER_DAYS} days): ${guildCodes.size}`);
+  const notFound = chars.filter((n, i) => !cd['c' + i]);
+  console.log(`Checked ${chars.length} raiders' own logs` + (notFound.length ? ` (not found on Warcraft Logs: ${notFound.join(', ')})` : ''));
+  const lists = [...Object.entries(rd).filter(([k]) => k !== 'g').map(([, v]) => v), ...Object.values(cd).map(c => c && c.recentReports)];
+  const cands = lists.flatMap(x => (x && x.data) || []).filter(r => r.startTime >= since - 864e5 && !found.has(r.code) && !index.rejected.includes(r.code) && !index.reports.some(x => x.code === r.code));
   for (const group of chunk([...new Map(cands.map(c => [c.code, c])).values()], 10)) {
-    const r = await gql(`{ reportData { ${group.map((c, i) => `c${i}: report(code:${q(c.code)}) { masterData { actors(type:"Player") { name } } fights { encounterID kill } }`).join('\n')} } }`, {}, group.length * 2);
+    const r = await gql(`{ reportData { ${group.map((c, i) => `c${i}: report(code:${q(c.code)}) { zone { expansion { id } } masterData { actors(type:"Player") { name } } fights { encounterID kill } }`).join('\n')} } }`, {}, group.length * 2);
     group.forEach((c, i) => {
       const rep = r.reportData['c' + i];
       const names = rep ? rep.masterData.actors.map(a => a.name) : [];
       const overlap = names.filter(n => known.has(n)).length;
       const kills = rep ? rep.fights.filter(f => f.encounterID > 0 && f.kill).length : 0;
-      if (overlap >= Math.min(MIN_KNOWN, Math.ceil(names.length * 0.5)) && kills) { found.set(c.code, 'www.warcraftlogs.com'); console.log(`  found ${c.code}: ${overlap} Topform raiders, ${kills} kills`); }
-      else if (overlap < 3 && Date.now() - c.endTime > 864e5) index.rejected.push(c.code); // færdige logs (næsten) uden Topform: aldrig igen
+      // Kun WoW Forever: samme spil (expansion) som Topforms egne Forever-logs
+      const exp = rep && rep.zone && rep.zone.expansion ? rep.zone.expansion.id : null;
+      if (forever && exp && exp !== forever) { index.rejected.push(c.code); return; }
+      if (kills && overlap >= Math.min(MIN_KNOWN, Math.ceil(names.length * 0.5))) { found.set(c.code, 'www.warcraftlogs.com'); console.log(`  found ${c.code}: ${overlap} Topform raiders, ${kills} kills`); }
+      else if (kills && overlap >= 1) { found.set(c.code, 'www.warcraftlogs.com'); index.pugs.push(c.code); console.log(`  found pug ${c.code}: ${overlap} Topform raiders of ${names.length}, ${kills} kills`); }
+      else if (!overlap && Date.now() - c.endTime > 864e5) index.rejected.push(c.code); // færdige logs uden Topform: aldrig igen
     });
   }
 }
@@ -190,17 +201,19 @@ async function updateReport(host, code) {
   const age = old ? Date.now() - old.start : 0;
   if (old && age > PARSE_MS && old.owner !== undefined) return;
   let rep = old;
-  if (!old || age < LIVE_MS || old.owner === undefined) {
-    const r = (await gql(`query($c:String) { reportData { report(code:$c) { title startTime endTime zone { id name } owner { id } guild { id }
+  if (!old || age < LIVE_MS || old.owner === undefined || old.exp === undefined) {
+    const r = (await gql(`query($c:String) { reportData { report(code:$c) { title startTime endTime zone { id name expansion { id } } owner { id } guild { id }
       fights { id encounterID name kill startTime endTime size difficulty } } } }`, { c: code }, 3)).reportData.report;
     if (!r) { console.log('  not found or private:', code); index.rejected.push(code); return; }
     const boss = r.fights.filter(f => f.encounterID > 0);
     rep = {
-      code, host, title: r.title, zone: r.zone && r.zone.name, start: r.startTime, owner: r.owner ? r.owner.id : null, guild: r.guild ? r.guild.id : null,
+      code, host, title: r.title, zone: r.zone && r.zone.name, exp: r.zone && r.zone.expansion ? r.zone.expansion.id : null, start: r.startTime, owner: r.owner ? r.owner.id : null, guild: r.guild ? r.guild.id : null,
       kills: boss.filter(f => f.kill).map(f => ({ id: f.id, enc: f.encounterID, name: f.name, size: f.size, diff: f.difficulty, startTime: f.startTime, endTime: f.endTime })),
       wipes: boss.filter(f => !f.kill).length,
       chars: old ? old.chars : {},
+      pug: old && old.pug !== undefined ? old.pug : (index.pugs || []).includes(code) && !TEAMS_CFG.some(t => (t.reports || []).includes(code)),
     };
+    if (!rep.pug) delete rep.pug;
     // Samme kill logget af to personer tælles én gang
     rep.kills = rep.kills.filter(k => !index.reports.some(o => o.code !== code && o.start <= rep.start && o.kills.some(x => x.enc === k.enc && Math.abs(o.start + x.endTime - rep.start - k.endTime) < 30e3)));
     if (old) index.reports[index.reports.indexOf(old)] = rep; else index.reports.push(rep);
@@ -209,12 +222,15 @@ async function updateReport(host, code) {
   const ids = rep.kills.map(f => f.id);
   if (!ids.length) return;
   const rk = (await gql(`query($c:String,$f:[Int]) { reportData { report(code:$c) { dps: rankings(fightIDs:$f, playerMetric:dps) hps: rankings(fightIDs:$f, playerMetric:hps) } } }`, { c: code, f: ids }, 6)).reportData.report;
+  const guild = rep.pug ? knownNames() : null; // i pugs: kun Topforms spillere
   const put = (raw, roles) => {
     for (const fight of (raw && raw.data) || []) {
       const k = rep.kills.find(x => x.id === fight.fightID);
       if (k && fight.speed) k.speed = { rank: rankNum(fight.speed.rank), pct: fight.speed.rankPercent, of: fight.speed.totalParses };
       for (const role of roles) for (const c of (fight.roles && fight.roles[role] && fight.roles[role].characters) || []) {
+        if (guild && !guild.has(c.name)) continue;
         const ch = rep.chars[c.name] = rep.chars[c.name] || { cls: c.class, k: {} };
+        if (c.server && c.server.name) ch.srv = c.server.name;
         ch.k[fight.fightID] = { ...ch.k[fight.fightID], p: c.rankPercent, a: Math.round(c.amount || 0), role, spec: c.spec, r: rankNum(c.rank), n: c.totalParses, il: c.bracketData };
       }
     }
@@ -295,15 +311,17 @@ async function updateRaidTops(fight) {
 async function updateFight(rep, fight) {
   const file = `fights/${rep.code}-${fight.id}.json`;
   const cur = read(file, { players: {} });
-  if (cur.done && cur.v === 2 && cur.raid) return cur;
+  if (cur.done && cur.v === 2 && (cur.raid || rep.pug)) return cur;
   if (cur.v !== 2) { cur.players = {}; cur.v = 2; delete cur.done; }
   const f = `fightIDs:[${fight.id}], startTime:${fight.startTime}, endTime:${fight.endTime}`;
   const sh = (await gql(`query($c:String) { reportData { report(code:$c) {
       pd: playerDetails(${f}, includeCombatantInfo:true)
       dall: table(dataType:DamageDone, ${f}) hall: table(dataType:Healing, ${f}) deaths: table(dataType:Deaths, ${f}) } } }`, { c: rep.code }, 7)).reportData.report;
-  if (!cur.raid) { cur.raid = await attempt('raid overview', () => raidSummary(rep.code, fight, sh)); write(file, cur); }
+  if (!cur.raid && !rep.pug) { cur.raid = await attempt('raid overview', () => raidSummary(rep.code, fight, sh)); write(file, cur); }
   if (cur.done) return cur;
-  const list = detailList(sh.pd).filter(d => !cur.players[d.name]);
+  // I pugs analyseres kun Topforms spillere
+  const relevant = detailList(sh.pd).filter(d => !rep.pug || rep.chars[d.name]);
+  const list = relevant.filter(d => !cur.players[d.name]);
   const deaths = data(sh.deaths).entries || [];
   try {
     for (const group of chunk(list, 4)) {
@@ -321,7 +339,7 @@ async function updateFight(rep, fight) {
         ch.k[fight.id] = ch.k[fight.id] || { p: null, a: Math.round(s.perSec), role: d.role, spec: specOf(d) };
       });
     }
-    const all = detailList(sh.pd).length;
+    const all = relevant.length;
     cur.tries = (cur.tries || 0) + 1;
     cur.done = all > 0 && (Object.keys(cur.players).length >= all || cur.tries > 3);
   } finally { write(file, cur); }
@@ -428,7 +446,7 @@ if (!WCL_ID || !WCL_SECRET) {
       if (k && k.r) { const pk = key + '-b' + band(k); if (!peers.has(pk)) peers.set(pk, [fight, p, k, p.s]); }
     }
     // De hurtigste guilds på hver boss (raid-strats)
-    const bossKeys = new Map(fights.map(([, fight]) => [raidKey(fight), fight]));
+    const bossKeys = new Map(fights.filter(([rep]) => !rep.pug).map(([, fight]) => [raidKey(fight), fight]));
     for (const fight of bossKeys.values()) await attempt('fastest guilds on ' + fight.name, () => updateRaidTops(fight));
     const age = f => (read(f, null) || { at: 0 }).at;
     const fresh = (f, ms) => { const x = read(f, null); return x && x.v === 2 && x.done && Date.now() - x.at < ms; };
