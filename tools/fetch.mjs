@@ -466,7 +466,7 @@ async function updateGuides() {
     jobs.push([{ enc: e.id, size: z.size, diff: z.diff, name: e.name }, p, ours.has(e.id)]);
   const age = j => (read(`tops/${topKey(j[0], j[1])}.json`, null) || { at: 0 }).at;
   const todo = jobs.filter(j => Date.now() - age(j) > GUIDE_MS).sort((a, b) => (b[2] - a[2]) || (age(a) - age(b)));
-  status.queue.guides = todo.length;
+  status.queue.guides = todo.length; status.queue.guidesTotal = jobs.length;
   console.log(`Guides waiting: ${todo.length} of ${jobs.length}`);
   for (const [fight, p] of todo) {
     try { await updateWorld(fight, p, GUIDE_MS); }

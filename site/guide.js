@@ -3,12 +3,31 @@
 const sizeName = z => (z.size ? `${z.size}-man` : '');
 const zoneKey = z => `${z.id}-${z.size}`;
 
+// Hvornår er guiderne fyldt ud? Skøn ud fra hvad der venter, og hvor meget jobbet nåede i sidste runde (ca. én runde i timen)
+function guideEta() {
+  const pr = IDX.progress || {}, q = pr.queue || {};
+  const perHour = Math.max(15, (pr.world || 0) + (pr.peers || 0));
+  const fmtT = t => new Date(t).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).replace(/:\d\d$/, ':00');
+  if (q.guides == null) { // guiderne er ikke begyndt endnu: ca. 300 guides efter sammenligningerne
+    const h = ((q.world || 0) + (q.peers || 0) + 300) / perHour;
+    return { text: `Collecting starts with the next update. Expected to be filled in around <b>${fmtT((pr.at || Date.now()) + h * 3600e3)}</b>.`, pct: 0 };
+  }
+  const total = q.guidesTotal || 0, left = q.guides;
+  if (!left) return null;
+  const h = ((q.world || 0) + (q.peers || 0) + left) / perHour;
+  return { text: `${total ? `<b>${total - left} of ${total}</b> filled in. ` : `${left} still waiting. `}Expected to be complete around <b>${fmtT((pr.at || Date.now()) + h * 3600e3)}</b> – your raid's bosses come first.`, pct: total ? (total - left) / total : 0 };
+}
+function guideEtaCard() {
+  const e = guideEta(); if (!e) return '';
+  return `<div class="card guide-eta"><div class="row" style="gap:10px;align-items:center"><span>⏳</span><div style="flex:1">${how('est', 'Guides are still being collected from Warcraft Logs (about 20 per hour).')}<div>${e.text}</div>${e.pct ? `<div class="bar" style="margin-top:6px"><i style="width:${Math.round(e.pct * 100)}%"></i></div>` : ''}</div></div></div>`;
+}
+
 async function viewGuide(h) {
   const zones = (IDX.zones || []).filter(z => z.encounters && z.encounters.length);
   const specs = IDX.specs || [];
   const head = `<a class="btn small ghost" href="#">← Home</a><h1 style="margin:10px 0 2px">Class guides</h1>
-    <p class="muted" style="margin:0 0 12px">What the best players in the world do on each boss, class by class: spell priority, what to keep on the boss, trinkets, consumables and cooldowns. Pick your class and a boss.</p>`;
-  if (!zones.length || !specs.length) return head + `<div class="card"><p class="empty">The guides are being collected from Warcraft Logs. They fill in after the next updates, a few bosses at a time.</p></div>`;
+    <p class="muted" style="margin:0 0 12px">What the best players in the world do on each boss, class by class: spell priority, what to keep on the boss, trinkets, consumables and cooldowns. Pick your class and a boss.</p>` + guideEtaCard();
+  if (!zones.length || !specs.length) return head + `<div class="card"><p class="empty">Pick a class and boss here once the first guides are in.</p></div>`;
   // Valg: raid, boss, class/spec. Standard: jeres seneste raid, spillerens egen class hvis kendt
   const me = PLAYERS.get(localStorage.getItem('topform.me'));
   const latest = IDX.reports.find(r => !r.pug && r.kills.length);
