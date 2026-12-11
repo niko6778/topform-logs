@@ -34,7 +34,7 @@ const RL_CONSUMES = [
 ];
 const RL_BUFFS = [['Intellect', /arcane (intellect|brilliance)/i, 'Mage'], ['Mark of the Wild', /(mark|gift) of the wild/i, 'Druid'], ['Fortitude', /fortitude/i, 'Priest'], ['Blessing', /blessing of/i, 'Paladin'], ['Spirit', /divine spirit|prayer of spirit/i, 'Priest']];
 // Boss-debuffs raidet bør holde oppe, og hvilken class der lægger dem
-const RL_DUTIES = [['Sunder Armor', /sunder armor/i, 'Warrior'], ['Curse of Recklessness', /curse of recklessness/i, 'Warlock'], ['Curse of the Elements', /curse of the elements/i, 'Warlock'], ['Curse of Shadow', /curse of shadow/i, 'Warlock'],
+const RL_DUTIES = [['Sunder Armor', /sunder armor/i, 'Warrior'],
   ['Faerie Fire', /faerie fire/i, 'Druid'], ["Hunter's Mark", /hunter's mark/i, 'Hunter'], ['Demoralizing Shout/Roar', /demoralizing/i, 'Warrior'], ['Thunder Clap', /thunder clap/i, 'Warrior'], ['Judgement', /judgement of/i, 'Paladin'], ['Shadow Weaving', /shadow weaving/i, 'Priest'], ["Winter's Chill / Scorch", /winter's chill|scorch/i, 'Mage']];
 
 async function viewRL(h) {
@@ -48,11 +48,15 @@ async function viewRL(h) {
   const raids = IDX.reports.filter(r => !r.pug && r.kills.length);
   if (!raids.length) return head + '<div class="card"><p class="empty">No raids yet.</p></div>';
   const rep = raids.find(r => r.code === h.get('r')) || raids[0];
-  const picker = `<div class="row wrap" style="gap:6px;margin-bottom:12px">${raids.slice(0, 12).map(r => `<a class="chip ${r === rep ? 'on' : ''}" href="${link({ rl: 1, r: r.code })}">${esc(r.team || '')} ${esc(r.zone || r.title)} <span class="muted small">${when(r.start)}</span></a>`).join('')}
+  const picker = `<div class="row wrap" style="gap:6px;margin-bottom:12px">${raids.slice(0, 12).map(r => `<a class="chip ${r === rep ? 'on' : ''}" href="${link({ rl: 1, r: r.code })}">${esc((r.team && r.team.name) || (typeof r.team === 'string' ? r.team : ''))} ${esc(r.zone || r.title)} <span class="muted small">${when(r.start)}</span></a>`).join('')}
     <span class="spacer"></span><span class="small muted">${esc(RL.user.email)} · <a href="#" data-act="rlSignOut">sign out</a></span></div>`;
   const fights = (await Promise.all(rep.kills.map(f => getJson(`fights/${rep.code}-${f.id}.json`).then(d => (d ? { f, d } : null))))).filter(Boolean);
   if (!fights.length) return head + picker + '<div class="card"><p class="empty">This raid is not analysed yet.</p></div>';
-  return head + picker + rlSummary(fights) + rlPlayers(fights) + rlDuties(fights);
+  // Hvilke curses bruger verdens bedste warlocks på de samme bosser? (fra class guides / world top)
+  const lockTops = {};
+  await Promise.all(fights.map(async ({ f, d }) => { const specs = [...new Set(Object.values(d.players).filter(p => p.cls === 'Warlock').map(p => p.spec))];
+    lockTops[f.id] = (await Promise.all(specs.map(spec => getJson(`tops/${topKey(f, { cls: 'Warlock', spec, role: 'dps' })}.json`).catch(() => null)))).flatMap(x => (x && x.tops) || []); }));
+  return head + picker + rlSummary(fights) + rlPlayers(fights) + rlDuties(fights) + rlCurses(fights, lockTops);
 }
 
 // Pr. spiller over alle kills i raidet
@@ -158,4 +162,50 @@ function rlBuffs(fights) {
   if (!rows.length) return '';
   return `<div class="card"><h3>Raid buffs</h3>${how('exact', 'Share of players who had the buff for at least half of each kill, counted only when that class was in the raid.')}
     <ul class="notes">${rows.map(r => `<li><b>${esc(r.name)}</b> (${esc(r.cls)}): ${pct(r.have / r.all, 0)} of players${r.missing.size ? ` – missing most: ${[...r.missing].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([n, k]) => `${esc(n)} (${k})`).join(', ')}` : ''}</li>`).join('')}</ul></div>`;
+}
+
+// ---------- Warlock curses: én curse pr. warlock ----------
+const CURSES = [['Curse of the Elements', /curse of the elements/i], ['Curse of Shadow', /curse of shadow/i], ['Curse of Recklessness', /curse of recklessness/i]];
+// Hvem i raidet får mest ud af hver curse (groft, ud fra class/spec)
+const curseFor = p => {
+  if (p.role === 'healers' || p.role === 'tanks') return null;
+  if (['Warrior', 'Rogue', 'Hunter'].includes(p.cls) || (p.cls === 'Druid' && p.spec === 'Feral') || (p.cls === 'Shaman' && p.spec === 'Enhancement') || (p.cls === 'Paladin' && p.spec === 'Retribution')) return 'Curse of Recklessness';
+  if (p.cls === 'Warlock' || (p.cls === 'Priest' && p.spec === 'Shadow') || (p.cls === 'Mage' && p.spec === 'Arcane') || (p.cls === 'Druid' && p.spec === 'Balance')) return 'Curse of Shadow';
+  if (p.cls === 'Mage' || (p.cls === 'Shaman' && p.spec === 'Elemental')) return 'Curse of the Elements';
+  return null;
+};
+function rlCurses(fights, lockTops) {
+  const rows = fights.map(({ f, d }) => {
+    const ps = Object.entries(d.players);
+    const locks = ps.filter(([, p]) => p.cls === 'Warlock');
+    if (!locks.length) return null;
+    const used = CURSES.map(([name, re]) => ({ name, who: ps.filter(([, p]) => (p.s.casts || []).some(c => re.test(c.name))).map(([n]) => n) })).filter(c => c.who.length);
+    // Raidets skade fordelt på hvem der har gavn af hvilken curse
+    const dmg = {}; let all = 0;
+    for (const [, p] of ps) { const c = curseFor(p); const t = p.s.total || 0; if (c) { dmg[c] = (dmg[c] || 0) + t; all += t; } }
+    const byDmg = Object.entries(dmg).sort((a, b) => b[1] - a[1]);
+    // Verdens bedste warlocks på samme boss
+    const tops = lockTops[f.id] || [];
+    const topUse = CURSES.map(([name, re]) => ({ name, k: tops.filter(t => (t.casts || []).some(c => re.test(c.name))).length })).filter(x => x.k).sort((a, b) => b.k - a.k);
+    return { f, locks: locks.length, used, byDmg, all, tops: tops.length, topUse };
+  }).filter(Boolean);
+  if (!rows.length) return '';
+  const li = r => {
+    const unused = CURSES.map(c => c[0]).filter(n => !r.used.some(u => u.name === n));
+    const best = r.byDmg[0], pick = r.topUse[0];
+    // Én anbefaling: verdens bedste warlocks vs. hvem i JERES raid der har gavn af hvilken curse
+    const mine = r.used.map(u => u.name);
+    let advice = '', rec = null;
+    if (pick && best && pick.name !== best[0]) { rec = best[0]; advice = `The best warlocks in the world mostly use <b>${esc(pick.name)}</b> here (${pick.k} of ${r.tops}) – but they often raid with several warlocks and mages. In your raid, players helped by <b>${esc(best[0])}</b> did <b>${pct(best[1] / r.all, 0)}</b> of the damage, so with ${r.locks} warlock${r.locks > 1 ? 's' : ''} that is likely better for the raid as a whole.`; }
+    else if (pick) { rec = pick.name; advice = `${pick.k} of the ${r.tops} best warlocks in the world use <b>${esc(pick.name)}</b> here${best && best[0] === pick.name ? `, and it also fits your raid (${pct(best[1] / r.all, 0)} of your damage is helped by it)` : ''}.`; }
+    else if (best && r.all) { rec = best[0]; advice = `Players helped by <b>${esc(best[0])}</b> did ${pct(best[1] / r.all, 0)} of your raid's damage. (What the world's best warlocks pick here is not collected yet.)`; }
+    const verdict = !rec ? '' : mine.includes(rec) ? ' <span class="ok-txt">You already use it.</span>' : ` <span class="warn-txt">Try ${esc(rec)} instead of ${mine.length ? esc(mine[0]) : 'nothing'}.</span>`;
+    const usedTxt = r.used.length ? r.used.map(u => `<b>${esc(u.name)}</b> (${u.who.map(esc).join(', ')})`).join(', ') : '<b class="bad-txt">no curse</b>';
+    const tooFew = r.used.length < Math.min(r.locks, CURSES.length);
+    return `<li><b>${esc(r.f.name)}</b>: ${r.locks} warlock${r.locks > 1 ? 's' : ''} → room for ${r.locks} curse${r.locks > 1 ? 's' : ''}. Used: ${usedTxt}.${tooFew ? ' <span class="bad-txt">Fewer curses than warlocks.</span>' : ''}
+      ${unused.length && !tooFew ? `<span class="muted"> ${unused.map(esc).join(' and ')} can't also be up – each warlock can only keep one curse on the boss.</span>` : ''}
+      ${advice ? `<div class="small" style="margin-top:3px">Suggestion: ${advice}${verdict}</div>` : ''}</li>`;
+  };
+  return `<div class="card"><h3>Warlock curses</h3>${how('est', 'Each warlock can keep one curse on the boss, so with one warlock only one curse can be up. The suggestion uses what the world\'s best warlocks pick on that boss (from the class guides – missing until they are collected) and a rough split of your raid\'s damage by who benefits from each curse.')}
+    <ul class="notes">${rows.map(li).join('')}</ul></div>`;
 }
