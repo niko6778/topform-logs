@@ -23,8 +23,12 @@ function guideEtaCard() {
 }
 
 async function viewGuide(h) {
-  const zones = (IDX.zones || []).filter(z => z.encounters && z.encounters.length);
-  const specs = IDX.specs || [];
+  // Kun Hyjal Summit, Barrow Deeps og Onyxia – og kun den udgave af raidet jeres egne kills ligger i
+  const ours = new Set(IDX.reports.flatMap(r => r.kills.map(k => k.enc)));
+  const pickZ = new Map();
+  for (const z of (IDX.zones || []).filter(z => z.encounters && z.encounters.length && /^(hyjal summit|barrow(ing)? deeps|onyxia('s lair)?)$/i.test(z.name.trim()))) { const k = z.name.trim().toLowerCase(), sc = x => (x.encounters.some(e => ours.has(e.id)) ? 1e9 : 0) - x.id, cur = pickZ.get(k); if (!cur || sc(z) > sc(cur[0])) pickZ.set(k, [z]); else if (cur[0].id === z.id) cur.push(z); }
+  const zones = [...pickZ.values()].flat().sort((a, b) => (/hyjal/i.test(b.name) - /hyjal/i.test(a.name)) || a.name.localeCompare(b.name));
+  const specs = (IDX.specs || []).filter(s => ['Warrior', 'Paladin', 'Hunter', 'Rogue', 'Priest', 'Shaman', 'Mage', 'Warlock', 'Druid'].includes(s.cls));
   const head = `<a class="btn small ghost" href="#">← Home</a><h1 style="margin:10px 0 2px">Class guides</h1>
     <p class="muted" style="margin:0 0 12px">What the best players in the world do on each boss, class by class: spell priority, what to keep on the boss, trinkets, consumables and cooldowns. Pick your class and a boss.</p>` + guideEtaCard();
   if (!zones.length || !specs.length) return head + `<div class="card"><p class="empty">Pick a class and boss here once the first guides are in.</p></div>`;

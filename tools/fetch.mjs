@@ -454,10 +454,29 @@ async function loadGuideIndex() {
   index.specs = ((d.gameData && d.gameData.classes) || []).flatMap(c => (c.specs || []).map(s => ({
     cls: c.name.replace(/\s/g, ''), spec: s.name.replace(/\s/g, ''), role: HEAL_SPECS.test(s.name) ? 'healers' : TANK_SPECS.test(s.name) ? 'tanks' : 'dps' })));
   index.guideAt = Date.now();
+  guideScope();
   console.log(`Guides: ${index.zones.length} raid sizes, ${index.specs.length} specs`);
+}
+// Guiderne dækker kun de raids Topform spiller: Hyjal Summit, Barrow Deeps og Onyxia's Lair.
+// WCL har flere udgaver af samme raid (fx "Complete Raid" og en anden sæson) – vi tager den udgave jeres egne kills ligger i, ellers den laveste id.
+const GUIDE_ZONES = /^(hyjal summit|barrow(ing)? deeps|onyxia('s lair)?)$/i;
+const GUIDE_CLASSES = new Set(['Warrior', 'Paladin', 'Hunter', 'Rogue', 'Priest', 'Shaman', 'Mage', 'Warlock', 'Druid']);
+function guideScope() {
+  if (!index.zones) return;
+  const ours = new Set(index.reports.flatMap(r => r.kills.map(k => k.enc)));
+  const byName = new Map();
+  for (const z of index.zones.filter(z => GUIDE_ZONES.test(z.name.trim()))) {
+    const k = z.name.trim().toLowerCase(), cur = byName.get(k);
+    const score = x => (x.encounters.some(e => ours.has(e.id)) ? 1e9 : 0) - x.id;
+    if (!cur || score(z) > score(cur[0])) byName.set(k, [z]);
+    else if (cur[0].id === z.id) cur.push(z);
+  }
+  index.zones = [...byName.values()].flat();
+  if (index.specs) index.specs = index.specs.filter(s => GUIDE_CLASSES.has(s.cls));
 }
 async function updateGuides() {
   await attempt('guide list', loadGuideIndex);
+  guideScope();
   if (!index.zones || !index.specs) return;
   // Bosser fra jeres seneste raids først, så resten
   const ours = new Set(index.reports.flatMap(r => r.kills.map(k => k.enc)));
