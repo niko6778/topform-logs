@@ -500,3 +500,10 @@ nav.tabs a.on { background: var(--info-bg); box-shadow: inset 0 -2px 0 var(--acc
 .feature { position: relative; overflow: hidden; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); transition: border-color .15s, transform .15s; }
 .feature::after { content: ''; position: absolute; right: -30px; bottom: -30px; width: 110px; height: 110px; background: radial-gradient(circle, var(--dot) 1.4px, transparent 2px) 0 0 / 11px 11px; -webkit-mask-image: radial-gradient(circle at 100% 100%, #000, transparent 70%); mask-image: radial-gradient(circle at 100% 100%, #000, transparent 70%); pointer-events: none; }
 .feature:hover { border-color: var(--accent); transform: translateY(-1px); }
+/* Boss plan */
+.bp-lines { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.bp-lines li { padding: 7px 10px; border-radius: 8px; background: var(--slot); font-size: 13.5px; }
+.bp-own { margin-top: 10px; }
+.bp-notes { margin: 0 0 6px 18px; padding: 0; font-size: 13.5px; }
+.bp-edit { display: grid; gap: 6px; }
+.bp-edit textarea { width: 100%; box-sizing: border-box; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--bg); color: var(--text); font: inherit; }

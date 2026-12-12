@@ -86,7 +86,9 @@ async function viewRL(h) {
   const lockTops = {};
   await Promise.all(fights.map(async ({ f, d }) => { const specs = [...new Set(Object.values(d.players).filter(p => p.cls === 'Warlock').map(p => p.spec))];
     lockTops[f.id] = (await Promise.all(specs.map(spec => getJson(`tops/${topKey(f, { cls: 'Warlock', spec, role: 'dps' })}.json`).catch(() => null)))).flatMap(x => (x && x.tops) || []); }));
-  return head + picker + rlSummary(fights) + rlPlayers(fights) + rlDuties(fights, curseRows(fights, lockTops));
+  const curses = curseRows(fights, lockTops);
+  await bossNotesLoad(fights);
+  return head + picker + rlBossPlan(fights, curses, h) + rlSummary(fights) + rlPlayers(fights) + rlDuties(fights, curses);
 }
 
 // Pr. spiller over alle kills i raidet
@@ -229,3 +231,63 @@ function curseCell(r) {
   if (!main) return `<td class="bad-txt" title="${esc(tip)}">nobody${r.rec ? ` <span class="small">→ ${esc(shortCurse(r.rec))}</span>` : ''}</td>`;
   return `<td title="${esc(tip)}"><b class="${right || !r.rec ? (main.up >= 0.9 ? 'ok-txt' : 'warn-txt') : 'bad-txt'}">${esc(shortCurse(main.name))} ${pct(main.up, 0)}</b>${r.rec && !right ? ` <span class="warn-txt small">→ ${esc(shortCurse(r.rec))}</span>` : ''}</td>`;
 }
+
+// ---------- Boss plan: kort og præcist hvem der gør hvad på bossen – til at forklare raidet før pull ----------
+// Bygges ud fra hvem der er i raidet, hvilke debuffs der skal holdes oppe, det bedste curse-valg og sidste kill.
+// Raid leaders kan skrive egne linjer (mekanikker, positioner) pr. boss – gemmes i Firebase under /bossPlans.
+const BP = { notes: {}, edit: null };
+async function bossNotesLoad(fights) {
+  try { await Promise.all(fights.map(async ({ f }) => { if (BP.notes[f.enc] === undefined) BP.notes[f.enc] = (await firebase.database().ref('bossPlans/' + f.enc).once('value')).val() || null; })); }
+  catch (e) { BP.err = /permission/i.test(e.message) ? 'perm' : e.message; }
+}
+const PLAN_ORDER = ['Warrior', 'Druid', 'Paladin', 'Hunter', 'Rogue', 'Shaman', 'Priest', 'Mage', 'Warlock'];
+const DUTY_SHORT = { 'Sunder Armor': 'Sunder Armor (5 stacks)', 'Faerie Fire': 'Faerie Fire on the boss', "Hunter's Mark": "Hunter's Mark on the boss", 'Demoralizing Shout/Roar': 'Demoralizing Shout/Roar', 'Thunder Clap': 'Thunder Clap', 'Judgement': 'Judgement of Wisdom on the boss', 'Shadow Weaving': 'keep Shadow Weaving up' };
+function planFor(f, d, curse, st) {
+  const ps = Object.entries(d.players), lines = [];
+  const add = (cls, who, task, s) => { let l = lines.find(x => x.cls === cls); if (!l) lines.push(l = { cls, who: [], tasks: [] }); for (const n of who) if (!l.who.includes(n)) l.who.push(n); l.tasks.push({ task, s }); };
+  if (curse && curse.rec) {
+    const locks = ps.filter(([, p]) => p.cls === 'Warlock').map(([n]) => n), main = curse.used[0];
+    add('Warlock', locks, curse.rec, main ? (main.name === curse.rec ? { ok: true, txt: pct(main.up, 0) } : { ok: false, txt: `used ${shortCurse(main.name)}` }) : { ok: false, txt: 'none last time' });
+  }
+  for (const x of RL_DUTIES) {
+    const s = st.find(y => y.x === x && y.boss === f.name); if (!s) continue;
+    const who = s.who.length ? s.who : s.can, byCls = {};
+    for (const n of who) (byCls[d.players[n].cls] = byCls[d.players[n].cls] || []).push(n);
+    for (const [cls, ns] of Object.entries(byCls)) add(cls, ns.slice(0, 3), DUTY_SHORT[x.name] || x.name, s.status === 'unknown' ? null : { ok: s.status === 'ok', txt: s.who.length ? pct(s.up, 0) : 'nobody last time' });
+  }
+  return lines.sort((a, b) => PLAN_ORDER.indexOf(a.cls) - PLAN_ORDER.indexOf(b.cls));
+}
+function planText(f, lines, note) {
+  return [`**${shortBoss(f.name)}**`, ...lines.map(l => `${l.cls}s (${l.who.join(', ')}): ${l.tasks.map(t => t.task).join(', ')}`), ...(note ? note.split('\n').filter(Boolean) : [])].join('\n');
+}
+function rlBossPlan(fights, curses, h) {
+  const st = rlDutyStatus(fights);
+  const f0 = fights.find(x => String(x.f.id) === h.get('bp')) || fights[0];
+  const { f, d } = f0;
+  const lines = planFor(f, d, curses.find(c => c.boss === f.name), st);
+  const note = BP.notes[f.enc] && BP.notes[f.enc].text;
+  const tabs = fights.map(x => `<a class="chip ${x === f0 ? 'on' : ''}" href="${link({ rl: 1, r: h.get('r') || '', bp: x.f.id })}">${esc(shortBoss(x.f.name))}</a>`).join('');
+  const st1 = s => !s ? '' : s.ok ? ` <span class="ok-txt small">✓ ${esc(s.txt)}</span>` : ` <span class="bad-txt small">✗ ${esc(s.txt)}</span>`;
+  const editing = BP.edit === f.enc;
+  const noteHtml = BP.err === 'perm' ? '<p class="small muted">Own notes per boss need the <code>bossPlans</code> rule in Firebase.</p>'
+    : editing ? `<form data-form="bossNote" data-enc="${f.enc}" class="bp-edit"><textarea name="text" rows="4" maxlength="1500" placeholder="One line per point – e.g. “Tank boss facing away, melee behind”, “Spread on Frost Nova”">${esc(note || '')}</textarea><div class="row" style="gap:8px"><span class="spacer"></span><a href="#" class="btn small ghost" data-bpedit="">Cancel</a><button class="btn small" type="submit">Save</button></div></form>`
+    : `${note ? `<ul class="bp-notes">${note.split('\n').filter(Boolean).map(l => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}<a href="#" class="small" data-bpedit="${f.enc}">✎ ${note ? 'Edit raid notes' : 'Add raid notes (mechanics, positions)'}</a>${BP.notes[f.enc] ? ` <span class="small muted">· ${esc(BP.notes[f.enc].by || '')}</span>` : ''}`;
+  return `<div class="card bp"><div class="row wrap" style="gap:8px;align-items:center"><h3 style="margin:0">Boss plan</h3><div class="row wrap" style="gap:6px">${tabs}</div><span class="spacer"></span><button class="btn small" data-bpcopy="${f.id}">📋 Copy for Discord</button></div>
+    ${how('est', 'Who does what on the boss, from who is in the raid and what the best players keep up. ✓/✗ is how it went on your last kill.')}
+    <ul class="bp-lines">${lines.map(l => `<li><b style="color:${CLASS_COLOR[l.cls] || 'inherit'}">${esc(l.cls)}s</b> <span class="muted small">${esc(l.who.join(', '))}</span> → ${l.tasks.map(t => `<b>${esc(t.task)}</b>${st1(t.s)}`).join(' · ')}</li>`).join('')}</ul>
+    <div class="bp-own">${noteHtml}</div>
+    <textarea hidden id="bp-text-${f.id}">${esc(planText(f, lines, note))}</textarea></div>`;
+}
+document.addEventListener('click', e => {
+  const ed = e.target.closest('[data-bpedit]');
+  if (ed) { e.preventDefault(); BP.edit = ed.dataset.bpedit ? +ed.dataset.bpedit : null; route(); return; }
+  const cp = e.target.closest('[data-bpcopy]');
+  if (cp) { e.preventDefault(); navigator.clipboard.writeText($('bp-text-' + cp.dataset.bpcopy).value).then(() => toast('Boss plan copied – paste it in Discord')); }
+});
+document.addEventListener('submit', async e => {
+  const f = e.target.closest('[data-form="bossNote"]'); if (!f) return;
+  e.preventDefault();
+  const enc = f.dataset.enc, text = new FormData(f).get('text').trim();
+  try { const v = text ? { text, by: RL.user.displayName || RL.user.email.split('@')[0], at: Date.now() } : null; await firebase.database().ref('bossPlans/' + enc).set(v); BP.notes[enc] = v; BP.edit = null; route(); }
+  catch (err) { toast(/permission/i.test(err.message) ? 'Not allowed – the bossPlans rule is missing in Firebase' : err.message); }
+});
