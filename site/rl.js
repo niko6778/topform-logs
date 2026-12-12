@@ -40,7 +40,11 @@ const RL_DUTIES = [
   { name: "Hunter's Mark", re: /hunter's mark/i, cls: 'Hunter', dur: 120, target: 0.9, what: 'Raises ranged attack power against the boss for every hunter (and attack power for melee if improved). One hunter is enough.' },
   { name: 'Demoralizing Shout/Roar', re: /demoralizing (shout|roar)/i, cls: ['Warrior', 'Druid'], dur: 30, target: 0.8, what: 'Lowers the boss\'s attack power, so the tank takes less damage. Mostly a tank job on bosses that hit in melee.' },
   { name: 'Thunder Clap', re: /thunder clap/i, cls: 'Warrior', dur: 30, target: 0.6, what: 'Slows the boss\'s attack speed, so the tank takes less damage. Only matters on bosses that melee the tank.' },
-  { name: 'Judgement', re: /^judgement( of .*)?$/i, cls: 'Paladin', dur: 10, target: 0.6, what: 'Judgement of Wisdom/Light on the boss: attacks on it give mana or health back to the raid. One paladin keeps it up.' },
+  { name: 'Judgement of Wisdom', re: /judgement of wisdom/i, cast: /^judgement$/i, seal: /seal of wisdom/i, cls: 'Paladin', dur: 10, target: 0.6, what: 'Attacks on the boss give mana back to the attacker. The first paladin keeps it up (Seal of Wisdom → Judgement).' },
+  { name: 'Judgement of Light', re: /judgement of light/i, cast: /^judgement$/i, seal: /seal of light/i, cls: 'Paladin', min: 2, dur: 10, target: 0.6, what: 'Attacks on the boss heal the attacker. With 2 or more paladins, the second one keeps it up (Seal of Light → Judgement).' },
+  { name: 'Judgement of the Crusader', re: /judgement of the crusader/i, cast: /^judgement$/i, seal: /seal of the crusader/i, cls: 'Paladin', min: 3, dur: 10, target: 0.6, what: 'The boss takes more Holy damage – helps Retribution and Holy paladins. With 3 or more paladins.' },
+  { name: 'Stormstrike', re: /stormstrike/i, cls: 'Shaman', spec: 'Enhancement', dur: 12, target: 0.5, what: 'Enhancement shaman: the boss takes more Nature damage (Elemental shamans, Nature spells). Used on cooldown.' },
+  { name: 'Insect Swarm', re: /insect swarm/i, cls: 'Druid', spec: 'Balance', dur: 12, target: 0.6, what: 'Balance druid: the boss misses more with melee, so the tank takes fewer hits.' },
   { name: 'Shadow Weaving', re: /shadow weaving/i, passive: true, cls: 'Priest', spec: 'Shadow', dur: 15, target: 0.9, what: 'From a Shadow priest\'s spells: the boss takes more shadow damage (shadow priests and warlocks). Only with a Shadow priest.' },
   { name: "Winter's Chill", re: /winter's chill/i, passive: true, cls: 'Mage', spec: 'Frost', dur: 15, target: 0.9, what: 'From a Frost mage\'s talent: more critical strikes with frost spells against the boss. Only with a Frost mage.' },
   { name: 'Fire Vulnerability (Scorch)', re: /fire vulnerability|^scorch$/i, cls: 'Mage', spec: 'Fire', dur: 30, target: 0.9, what: 'Improved Scorch from a Fire mage: the boss takes more fire damage. Only with a Fire mage.' },
@@ -55,9 +59,14 @@ function dutyUptime(x, ps, lenMs) {
     return { up, who, measured: true };
   }
   const spans = [], who = [];
+  // Judgements: castet hedder bare "Judgement" – den tæller under den seal paladinen brugte mest (Wisdom / Light / Crusader)
+  const SEALS = [/seal of wisdom/i, /seal of light/i, /seal of the crusader/i];
+  const sealOf = p => { const n = SEALS.map(re => (p.s.casts || []).filter(c => re.test(c.name)).reduce((a, c) => a + c.count, 0)); const m = Math.max(...n); return m ? SEALS[n.indexOf(m)] : null; };
   for (const [n, p] of ps) {
+    if (x.seal && String(sealOf(p) || SEALS[0]) !== String(x.seal)) continue; // ingen seal set: regnes som Wisdom
     const names = new Map((p.s.casts || []).map(c => [c.id, c.name]));
-    const ts = (p.s.ev || []).filter(([, id]) => x.re.test(names.get(id) || '')).map(([t]) => t);
+    const castRe = x.cast || x.re;
+    const ts = (p.s.ev || []).filter(([, id]) => castRe.test(names.get(id) || '') || x.re.test(names.get(id) || '')).map(([t]) => t);
     if (ts.length) who.push(n);
     for (const t of ts) spans.push([t, Math.min(lenMs, t + x.dur * 1000)]);
   }
@@ -77,7 +86,7 @@ async function viewRL(h) {
   // Valg af raid
   const raids = IDX.reports.filter(r => !r.pug && r.kills.length);
   if (!raids.length) return head + '<div class="card"><p class="empty">No raids yet.</p></div>';
-  const rep = raids.find(r => r.code === h.get('r')) || raids[0];
+  const rep = raids.find(r => r.code === h.get('r')) || raids[0]; RL.rep = rep;
   const picker = `<div class="row wrap" style="gap:6px;margin-bottom:12px">${raids.slice(0, 12).map(r => `<a class="chip ${r === rep ? 'on' : ''}" href="${link({ rl: 1, r: r.code })}">${esc((r.team && r.team.name) || (typeof r.team === 'string' ? r.team : ''))} ${esc(r.zone || r.title)} <span class="muted small">${when(r.start)}</span></a>`).join('')}
     <span class="spacer"></span><span class="small muted">${esc(RL.user.email)} · <a href="#" data-act="rlSignOut">sign out</a></span></div>`;
   const fights = (await Promise.all(rep.kills.map(f => getJson(`fights/${rep.code}-${f.id}.json`).then(d => (d ? { f, d } : null))))).filter(Boolean);
@@ -100,7 +109,8 @@ function rlRows(fights) {
   for (const { d } of fights) for (const p of Object.values(d.players)) for (const g of (p.s.gear && p.s.gear.items) || []) { slotAll.set(g.slot, (slotAll.get(g.slot) || 0) + 1); if (g.ench) slotHave.set(g.slot, (slotHave.get(g.slot) || 0) + 1); }
   const usual = slot => (slotHave.get(slot) || 0) >= 0.5 * (slotAll.get(slot) || 1);
   for (const { f, d } of fights) for (const [name, p] of Object.entries(d.players)) {
-    const r = by.get(name) || by.set(name, { name, cls: p.cls, role: p.role, n: 0, cons: RL_CONSUMES.map(() => 0), miss: { cons: RL_CONSUMES.map(() => []), pot: [], weapon: [], deaths: [] }, pots: 0, deaths: 0, active: [], weapon: 0, weaponN: 0, ench: new Set() }).get(name);
+    const r = by.get(name) || by.set(name, { name, cls: p.cls, role: p.role, n: 0, cons: RL_CONSUMES.map(() => 0), miss: { cons: RL_CONSUMES.map(() => []), pot: [], weapon: [], deaths: [] }, pots: 0, deaths: 0, active: [], weapon: 0, weaponN: 0, ench: new Set(), parses: [] }).get(name);
+    const kp = RL.rep && RL.rep.chars && RL.rep.chars[name] && RL.rep.chars[name].k[f.id]; if (kp && kp.p != null) r.parses.push([shortBoss(f.name), kp.p]);
     const s = p.s, boss = shortBoss(f.name); r.n++;
     RL_CONSUMES.forEach(([, re, min], i) => { if ((s.auras || []).some(a => re.test(a.name) && a.uptime >= min)) r.cons[i]++; else r.miss.cons[i].push(boss); });
     const potted = (s.pots || 0) + (s.casts || []).filter(c => POTION_RE.test(c.name) && !/healthstone/i.test(c.name)).reduce((a, c) => a + c.count, 0) > 0;
@@ -114,7 +124,7 @@ function rlRows(fights) {
   }
   return [...by.values()].map(r => {
     const issues = [r.cons[0] < r.n, r.cons[1] < r.n, r.weaponN && r.weapon < r.weaponN, r.ench.size, r.deaths].filter(Boolean);
-    return { ...r, act: r.active.length ? mean(r.active) : null, issues };
+    return { ...r, act: r.active.length ? mean(r.active) : null, parse: r.parses.length ? mean(r.parses.map(x => x[1])) : null, issues };
   }).sort((a, b) => b.issues.length - a.issues.length || a.name.localeCompare(b.name));
 }
 
@@ -143,13 +153,13 @@ function rlSummary(fights) {
 function rlPlayers(fights) {
   const rows = rlRows(fights);
   const cell = (ok, txt, miss) => `<td class="num ${ok ? 'ok-txt' : 'bad-txt'}"${!ok && miss && miss.length ? ` title="Missing on: ${esc(miss.join(', '))}"` : ''}>${txt}</td>`;
-  return `<div class="card table-wrap"><h3>Players</h3>${how('exact', 'Each column counts boss kills in this raid. Red means it was missing on at least one boss. Sorted by most things to fix.')}
-    <table class="cmp rl"><thead><tr><th>Player</th><th class="num">Kills</th><th class="num">Flask / elixir</th><th class="num">Food</th><th class="num">Potion used</th><th class="num">Weapon oil/stone</th><th>Enchants</th><th class="num">Deaths</th><th class="num" title="Time spent casting or attacking">Active</th></tr></thead><tbody>
+  return `<div class="card table-wrap"><h3>Players</h3>${how('exact', 'Each column counts boss kills in this raid. Red means it was missing on at least one boss. Sorted by most things to fix. Parse is the Warcraft Logs percentile against everyone of the same spec on the same boss – hover it for each boss.')}
+    <table class="cmp rl"><thead><tr><th>Player</th><th class="num">Kills</th><th class="num">Flask / elixir</th><th class="num">Food</th><th class="num">Potion used</th><th class="num">Weapon oil/stone</th><th>Enchants</th><th class="num">Deaths</th><th class="num" title="Time spent casting or attacking">Active</th><th class="num" title="Warcraft Logs parse: how your DPS/HPS ranks against everyone of the same spec on the same boss (0–100)">Parse</th></tr></thead><tbody>
     ${rows.map(r => `<tr><td><a href="${link({ p: r.name })}" style="color:${CLASS_COLOR[r.cls] || 'inherit'}">${esc(r.name)}</a> <span class="muted small">${esc(r.role === 'healers' ? 'healer' : r.role === 'tanks' ? 'tank' : '')}</span></td><td class="num">${r.n}</td>
       ${cell(r.cons[0] === r.n, `${r.cons[0]}/${r.n}`, r.miss.cons[0])}${cell(r.cons[1] === r.n, `${r.cons[1]}/${r.n}`, r.miss.cons[1])}${cell(r.pots === r.n, `${r.pots}/${r.n}`, r.miss.pot)}
       ${r.weaponN ? cell(r.weapon === r.weaponN, `${r.weapon}/${r.weaponN}`, r.miss.weapon) : '<td class="num muted">–</td>'}
       <td class="${r.ench.size ? 'bad-txt' : 'ok-txt'} small">${r.ench.size ? esc([...r.ench].join(', ')) : 'all'}</td>
-      ${cell(!r.deaths, r.deaths, r.miss.deaths)}<td class="num ${r.act != null && r.act < 0.85 ? 'bad-txt' : ''}">${pct(r.act, 0)}</td></tr>`).join('')}</tbody></table></div>`;
+      ${cell(!r.deaths, r.deaths, r.miss.deaths)}<td class="num ${r.act != null && r.act < 0.85 ? 'bad-txt' : ''}">${pct(r.act, 0)}</td><td class="num"${r.parses.length ? ` title="${esc(r.parses.map(([b, v]) => `${b}: ${Math.floor(v)}`).join(", "))}"` : ""}>${parse(r.parse)}</td></tr>`).join('')}</tbody></table></div>`;
 }
 
 // Boss-debuffs: hvor længe var de oppe, når der var en der kunne lægge dem?
@@ -159,7 +169,7 @@ function rlDutyStatus(fights) {
     const ps = Object.entries(d.players), lenMs = f.endTime - f.startTime;
     for (const x of RL_DUTIES) {
       const can = ps.filter(([, p]) => dutyFits(x, p));
-      if (!can.length) continue; // ingen i raidet kan lægge den
+      if (can.length < (x.min || 1)) continue; // ingen (eller for få) i raidet kan lægge den – fx Judgement of Light kræver 2 paladins
       const u = dutyUptime(x, ps, lenMs);
       if (x.passive && !u.measured) { out.push({ boss: f.name, x, name: x.name, ...u, can: can.map(([n]) => n), status: 'unknown' }); continue; } // talent, castes ikke
       out.push({ boss: f.name, x, name: x.name, ...u, can: can.map(([n]) => n), status: !u.who.length ? 'missing' : u.up >= x.target ? 'ok' : u.up >= x.target * 0.7 ? 'low' : 'bad' });
@@ -210,26 +220,29 @@ const shortCurse = n => n.replace('Curse of ', '').replace(/^the /, '');
 function curseRows(fights, lockTops) {
   return fights.map(({ f, d }) => {
     const ps = Object.entries(d.players);
-    if (!ps.some(([, p]) => p.cls === 'Warlock')) return null;
+    const locks = ps.filter(([, p]) => p.cls === 'Warlock').length;
+    if (!locks) return null;
     const lenMs = f.endTime - f.startTime;
     const used = CURSES.map(([name, re, dur]) => ({ name, ...dutyUptime({ re, dur }, ps, lenMs) })).filter(c => c.who.length).sort((a, b) => b.up - a.up);
     const dmg = {}; let all = 0;
     for (const [, p] of ps) { const c = curseFor(p); if (c) { dmg[c] = (dmg[c] || 0) + (p.s.total || 0); all += p.s.total || 0; } }
-    const best = Object.entries(dmg).sort((a, b) => b[1] - a[1])[0];
     const tops = lockTops[f.id] || [];
-    const pick = CURSES.map(([name, re]) => ({ name, k: tops.filter(t => (t.casts || []).some(c => re.test(c.name))).length })).filter(x => x.k).sort((a, b) => b.k - a.k)[0];
-    const rec = best ? best[0] : pick ? pick.name : null; // jeres raid vejer tungest, når der kun er få warlocks
-    const why = [best && all ? `${pct(best[1] / all, 0)} of your raid's damage is helped by ${best[0]}` : '', pick ? `world top warlocks use ${pick.name} (${pick.k} of ${tops.length})` : ''].filter(Boolean).join('; ');
-    return { boss: f.name, used, rec, why };
+    const topUse = name => tops.filter(t => (t.casts || []).some(c => CURSES.find(x => x[0] === name)[1].test(c.name))).length;
+    // Én curse pr. warlock: de N curses der hjælper mest af jeres skade, derefter det verdens bedste bruger
+    const room = Math.min(locks, CURSES.length);
+    const recs = CURSES.map(([name]) => name).sort((a, b) => ((dmg[b] || 0) - (dmg[a] || 0)) || (topUse(b) - topUse(a))).slice(0, room);
+    const why = recs.map(n => `${n}: ${all ? pct((dmg[n] || 0) / all, 0) + ' of your damage' : ''}${tops.length ? `, ${topUse(n)} of ${tops.length} top warlocks` : ''}`).join('; ');
+    return { boss: f.name, used, recs, why, locks };
   }).filter(Boolean);
 }
-// Curse-cellen i Boss debuffs: rød når den brugte curse ikke er det bedste valg
+// Curse-cellen i Boss debuffs: én værdi pr. curse der bør være oppe – rød når en anbefalet mangler
 function curseCell(r) {
   if (!r) return '<td class="muted">–</td>';
-  const main = r.used[0], right = main && r.rec === main.name;
-  const tip = `${main ? `${main.name} by ${main.who.join(', ')}, up ${pct(main.up, 0)}. ` : 'No curse on the boss. '}${r.rec ? `Best pick: ${r.rec}${r.why ? ' – ' + r.why : ''}.` : ''}`;
-  if (!main) return `<td class="bad-txt" title="${esc(tip)}">nobody${r.rec ? ` <span class="small">→ ${esc(shortCurse(r.rec))}</span>` : ''}</td>`;
-  return `<td title="${esc(tip)}"><b class="${right || !r.rec ? (main.up >= 0.9 ? 'ok-txt' : 'warn-txt') : 'bad-txt'}">${esc(shortCurse(main.name))} ${pct(main.up, 0)}</b>${r.rec && !right ? ` <span class="warn-txt small">→ ${esc(shortCurse(r.rec))}</span>` : ''}</td>`;
+  const tip = `${r.locks} warlock${r.locks > 1 ? 's' : ''} → room for ${r.recs.length} curse${r.recs.length > 1 ? 's' : ''}. Used: ${r.used.map(u => `${u.name} ${pct(u.up, 0)} (${u.who.join(', ')})`).join(', ') || 'none'}. Best: ${r.why}.`;
+  const used = r.used.slice(0, Math.max(r.recs.length, 1));
+  const missing = r.recs.filter(n => !used.some(u => u.name === n));
+  const parts = used.map(u => `<b class="${!r.recs.includes(u.name) ? 'bad-txt' : u.up >= 0.9 ? 'ok-txt' : 'warn-txt'}">${esc(shortCurse(u.name))} ${pct(u.up, 0)}</b>`);
+  return `<td title="${esc(tip)}">${parts.join(' · ') || '<span class="bad-txt">nobody</span>'}${missing.length ? ` <span class="warn-txt small">→ ${missing.map(shortCurse).map(esc).join(' + ')}</span>` : ''}</td>`;
 }
 
 // ---------- Boss plan: kort og præcist hvem der gør hvad på bossen – til at forklare raidet før pull ----------
@@ -241,13 +254,15 @@ async function bossNotesLoad(fights) {
   catch (e) { BP.err = /permission/i.test(e.message) ? 'perm' : e.message; }
 }
 const PLAN_ORDER = ['Warrior', 'Druid', 'Paladin', 'Hunter', 'Rogue', 'Shaman', 'Priest', 'Mage', 'Warlock'];
-const DUTY_SHORT = { 'Sunder Armor': 'Sunder Armor (5 stacks)', 'Faerie Fire': 'Faerie Fire on the boss', "Hunter's Mark": "Hunter's Mark on the boss", 'Demoralizing Shout/Roar': 'Demoralizing Shout/Roar', 'Thunder Clap': 'Thunder Clap', 'Judgement': 'Judgement of Wisdom on the boss', 'Shadow Weaving': 'keep Shadow Weaving up' };
+const DUTY_SHORT = { 'Sunder Armor': 'Sunder Armor (5 stacks)', 'Faerie Fire': 'Faerie Fire on the boss', "Hunter's Mark": "Hunter's Mark on the boss", 'Demoralizing Shout/Roar': 'Demoralizing Shout/Roar', 'Thunder Clap': 'Thunder Clap', 'Judgement of Wisdom': 'Judgement of Wisdom', 'Judgement of Light': 'Judgement of Light', 'Judgement of the Crusader': 'Judgement of the Crusader', 'Stormstrike': 'Stormstrike on cooldown', 'Insect Swarm': 'Insect Swarm on the boss', 'Shadow Weaving': 'keep Shadow Weaving up' };
 function planFor(f, d, curse, st) {
   const ps = Object.entries(d.players), lines = [];
   const add = (cls, who, task, s) => { let l = lines.find(x => x.cls === cls); if (!l) lines.push(l = { cls, who: [], tasks: [] }); for (const n of who) if (!l.who.includes(n)) l.who.push(n); l.tasks.push({ task, s }); };
-  if (curse && curse.rec) {
-    const locks = ps.filter(([, p]) => p.cls === 'Warlock').map(([n]) => n), main = curse.used[0];
-    add('Warlock', locks, curse.rec, main ? (main.name === curse.rec ? { ok: true, txt: pct(main.up, 0) } : { ok: false, txt: `used ${shortCurse(main.name)}` }) : { ok: false, txt: 'none last time' });
+  if (curse && curse.recs.length) {
+    const locks = ps.filter(([, p]) => p.cls === 'Warlock').map(([n]) => n);
+    const wrong = curse.used.filter(x => !curse.recs.includes(x.name));
+    curse.recs.forEach((n, i) => { const u = curse.used.find(x => x.name === n), other = wrong[i];
+      add('Warlock', locks, n, u ? { ok: u.up >= 0.9, txt: pct(u.up, 0) } : { ok: false, txt: other ? `used ${shortCurse(other.name)}` : 'none last time' }); });
   }
   for (const x of RL_DUTIES) {
     const s = st.find(y => y.x === x && y.boss === f.name); if (!s) continue;
