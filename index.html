@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Topform Raid Lab</title>
+  <link rel="icon" href="logo.png" type="image/png">
+  <meta name="description" content="Topform Raid Lab: analyse your raid logs against the best players in the world, class guides for every boss, and an overview for raid leaders.">
+  <link rel="stylesheet" href="style.css?v=4ea19a99">
+  <script>const whTooltips = { colorLinks: true, iconizeLinks: true, renameLinks: true };</script>
+  <script src="https://wow.zamimg.com/js/tooltips.js" async></script>
+</head>
+<body>
+  <svg class="waves" viewBox="0 0 1440 400" preserveAspectRatio="none" aria-hidden="true"><path d="M0 170 C 240 90 420 250 720 190 S 1200 70 1440 150 L1440 400 L0 400 Z"/><path d="M0 250 C 300 180 520 320 820 260 S 1260 170 1440 230 L1440 400 L0 400 Z"/><path d="M0 320 C 260 280 560 380 900 330 S 1300 280 1440 310 L1440 400 L0 400 Z"/><path d="M0 250 C 300 180 520 320 820 260 S 1260 170 1440 230"/></svg>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#"><img class="logo" src="logo.png" alt="" width="30" height="30"><span>Topform Raid Lab</span></a>
+      <nav class="tabs" id="tabs"><a href="#" data-tab="home">Analyse</a><a href="#g=1" data-tab="g">Class guides</a><a href="#rl=1" data-tab="rl">🔒 Raid Leader</a><a href="#notes=1" data-tab="notes">📝 Notes</a></nav>
+      <form class="top-search" id="top-search" hidden><input type="text" class="search" placeholder="Find a raider" aria-label="Find a raider" autocomplete="off"><div class="hits" hidden></div></form>
+      <div class="top-right"><button class="icon-btn" id="theme" title="Switch light/dark theme" aria-label="Switch light/dark theme">☀</button></div>
+    </div>
+  </header>
+  <main id="view"><p class="empty">Loading…</p></main>
+  <div id="toast" class="toast" hidden></div>
+  <script src="calc.js?v=4ea19a99"></script>
+  <script src="compare.js?v=4ea19a99"></script>
+  <script src="guide.js?v=4ea19a99"></script>
+  <script src="rl.js?v=4ea19a99"></script>
+  <script src="notes.js?v=4ea19a99"></script>
+  <script src="app.js?v=4ea19a99"></script>
+</body>
+</html>
