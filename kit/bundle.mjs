@@ -20,9 +20,9 @@ const stubs = {
 };
 const common = { bundle: true, minify: true, legalComments: 'none', target: 'es2022', logLevel: 'warning', define: { 'process.env.NODE_ENV': '"production"' } };
 await build({ ...common, entryPoints: ['kit/simkit.ts'], outfile: path.join(out, 'simkit.js'), format: 'iife', globalName: 'SimKit', platform: 'browser', plugins: [stubs], banner: { js: 'var process=globalThis.process||{env:{},platform:"browser",argv:[],on(){},cwd:()=>"",version:"v22",versions:{}};' } });
-await build({ ...common, entryPoints: ['kit/deep.ts'], outfile: path.join(out, 'deep.mjs'), format: 'esm', platform: 'node', banner: { js: "import{createRequire}from'node:module';const require=createRequire(import.meta.url);" } });
+await build({ ...common, entryPoints: ['kit/deep.ts'], outfile: path.join(out, 'deep.mjs'), format: "esm", platform: "neutral", mainFields: ["module", "main"], plugins: [stubs] });
 const dir = 'data/wowsims', data = {};
-for (const f of fs.readdirSync(dir)) if (/^(items|enchants|consumables|procs|warrior-stances)\.json$|\.apl\.json$/.test(f)) data[f] = JSON.parse(fs.readFileSync(path.join(dir, f)));
+for (const f of fs.readdirSync(dir)) if (/^(items|enchants|consumables|procs|warrior-stances|stat-sources|spell-names|npcs|tank-stats|no-threat|talent-entries)\.json$|\.apl\.json$/.test(f)) data[f] = JSON.parse(fs.readFileSync(path.join(dir, f)));
 fs.writeFileSync(path.join(out, 'kit-data.json'), JSON.stringify(data));
 // Talenttræerne for sig: de vises også uden simulatoren
 const talents = {};
