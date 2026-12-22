@@ -1,0 +1,41 @@
+import fs from 'node:fs';
+import { loadKit, deepFight, deepTank } from '../tools/deep.mjs';
+const { WCL_ID, WCL_SECRET } = process.env, API = 'https://www.warcraftlogs.com/api/v2/client';
+let token, points;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function gql(query, variables) {
+  if (!token) token = (await (await fetch('https://www.warcraftlogs.com/oauth/token', { method: 'POST', headers: { Authorization: 'Basic ' + Buffer.from(WCL_ID.trim() + ':' + WCL_SECRET.trim()).toString('base64'), 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'grant_type=client_credentials' })).json()).access_token;
+  for (let i = 0; i < 25; i++) {
+    const r = await fetch(API, { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ query: query.replace(/\}\s*$/, ' rateLimitData { limitPerHour pointsSpentThisHour pointsResetIn } }'), variables }) });
+    if (r.status === 429) { console.log('429, waiting'); await sleep(60e3); continue; }
+    const t = await r.text(), j = JSON.parse(t);
+    if (j.errors) console.log('ERR', JSON.stringify(j.errors).slice(0, 400), query.slice(0, 300));
+    const p = j.data && j.data.rateLimitData;
+    if (p) { console.log(`cost ${points ? (p.pointsSpentThisHour - points).toFixed(1) : '?'} (at ${p.pointsSpentThisHour.toFixed(0)}) ${(t.length / 1e6).toFixed(2)} MB  ${(query.match(/dataType:\w+/g) || []).join()}`); points = p.pointsSpentThisHour; }
+    return j.data;
+  }
+}
+const cut = (x, n = 1200) => (JSON.stringify(x) || '').slice(0, n);
+fs.mkdirSync('data', { recursive: true });
+const kit = await loadKit('data');
+console.log(Object.keys(kit).join());
+const code = 'H2R1w3Qrhkv9fXcC', id = 5;
+const x = (await gql(`{ reportData { report(code:"${code}") { fights(fightIDs:[${id}]) { startTime endTime encounterID } } } }`)).reportData.report.fights[0];
+const f = `fightIDs:[${id}], startTime:${x.startTime}, endTime:${x.endTime}`;
+const g = (await gql(`{ reportData { report(code:"${code}") { a: graph(dataType:Resources, hostilityType:Enemies, abilityID:1000, ${f}) } } }`)).reportData.report.a;
+console.log('graph', cut(g, 900));
+console.log('graph series', ((g.data || g).series || []).map(s => [s.name, s.type, s.id, s.guid, (s.data || []).length].join(' ')).join(' | '));
+const pd = (await gql(`{ reportData { report(code:"${code}") { p: playerDetails(${f}) } } }`)).reportData.report.p.data.playerDetails;
+const players = ['tanks', 'healers', 'dps'].flatMap(r => pd[r].map(p => ({ name: p.name, id: p.id, role: r, cls: p.type })));
+const one = players.find(p => p.role === 'dps');
+await gql(`{ reportData { report(code:"${code}") { a: events(dataType:DamageDone, sourceID:${one.id}, includeResources:true, limit:10000, ${f}) { data nextPageTimestamp } } } }`);
+try {
+  const d = await deepFight(kit, gql, code, { id }, players);
+  console.log('size', JSON.stringify(d).length, Object.keys(d).join());
+  console.log('hp', d.bosses, d.hp.length, cut(d.hp, 300)); console.log('deb', cut(d.deb, 1500));
+  console.log('ci', cut(Object.entries(d.ci).slice(0, 2), 2500)); console.log('healErr', d.healErr, 'tankErr', cut(d.tankErr));
+  for (const [n, h] of Object.entries(d.heal || {})) console.log('HEAL', n, cut({ ...h, mana: { ...(h.mana || {}), curve: h.mana && h.mana.curve.length }, spells: h.spells.length, manaGained: undefined }, 2200));
+  console.log('dead', cut(d.dead, 1500));
+  for (const [n, h] of Object.entries(d.tank)) console.log('TANK', n, cut(h, 6000));
+} catch (e) { console.log(e.stack); }
+try { console.log('PEER', cut(await deepTank(kit, gql, '9NvtRH6JcGDWZVdY', 53, 'Korr Earthscar'), 2500)); } catch (e) { console.log(e.stack); }

@@ -1,1 +1,1 @@
-node lab/probe.mjs
+node lab/test.mjs
