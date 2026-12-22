@@ -337,6 +337,35 @@ function keptUpBy(raid, name) {
   }
   return null;
 }
+// Spells der tager plads fra hinanden: shocks deler cooldown, og der kan kun stå én ild-totem ad gangen
+const SHOCK_RE = /^(Earth|Flame|Frost) Shock$/, FIRE_TOTEM_RE = /^(Searing|Magma) Totem$/;
+const castName = s => { const m = new Map((s.casts || []).map(c => [c.id, c.name.replace(/ \(Rank \d+\)$/, '')])); return id => m.get(id) || ''; };
+const middle = xs => { const a = xs.filter(x => x != null).sort((x, y) => x - y); return a.length ? a[Math.floor(a.length / 2)] : null; };
+// Tid mellem to casts af det samme (sekunder, midterste værdi)
+const everyS = (s, re) => { const n = castName(s), ts = (s.ev || []).filter(e => re.test(n(e[1]))).map(e => e[0]).sort((a, b) => a - b); return middle(ts.slice(1).map((t, i) => (t - ts[i]) / 1000)); };
+// Hvor mange Earth Shocks lægger de mellem to Flame Shocks?
+function shocksBetween(s) {
+  const n = castName(s), out = []; let k = null;
+  for (const e of [...(s.ev || [])].sort((a, b) => a[0] - b[0])) { const x = n(e[1]); if (x === 'Flame Shock') { if (k != null) out.push(k); k = 0; } else if (x === 'Earth Shock' && k != null) k++; }
+  return middle(out);
+}
+// Hvad flere casts er værd, når noget andet må vige for dem. De ledige shocks bruges først
+function valueInGroup(r, rows, me) {
+  const group = SHOCK_RE.test(r.name) ? SHOCK_RE : FIRE_TOTEM_RE.test(r.name) ? FIRE_TOTEM_RE : null;
+  if (!group || !(r.valCasts > 0)) return r.valCasts;
+  const others = rows.filter(x => x !== r && group.test(x.name) && x.mine);
+  if (group === FIRE_TOTEM_RE) return r.valCasts - others.reduce((a, x) => a + Math.max(0, x.myPerSec - x.topPerSec), 0);
+  const all = rows.filter(x => group.test(x.name)), free = Math.max(0, all.reduce((a, x) => a + x.topCpm - x.myCpm, 0)), gone = Math.max(0, r.topCpm - r.myCpm - free);
+  const uses = others.reduce((a, x) => a + x.mine.uses, 0), each = uses ? others.reduce((a, x) => a + x.mine.total, 0) / uses : 0;
+  return r.valCasts - gone * each / 60;
+}
+// Flame Shock tikker videre, mens Earth Shock kastes imellem
+function flameShockTip(r, rows, me, tops, minutes) {
+  const es = rows.find(x => x.name === 'Earth Shock'), between = middle(tops.map(shocksBetween)); if (!es || between == null) return null;
+  const mine = everyS(me, SHOCK_RE), theirs = middle(tops.map(t => everyS(t, SHOCK_RE))), seq = Math.max(1, Math.min(4, between)), goal = Math.round(r.topCpm * minutes), n = r.mine ? r.mine.uses : 0;
+  return `It keeps burning while you cast Earth Shock. Start with Flame Shock, and put it up again when it runs out. They do: Flame → ${Array(seq).fill('Earth').join(' → ')} → Flame. You cast ${n || 'none'}; they would cast about ${goal} in a fight this long.`
+    + (mine && theirs ? mine > theirs * 1.15 ? ` Shocks share one cooldown, but you have room: you shocked every ${mine.toFixed(1)} s, they every ${theirs.toFixed(1)} s.` : ' Shocks share one cooldown, so some Earth Shocks must go – that is taken out of the number.' : '');
+}
 function coach(me, tops, opt = {}) {
   const unit = opt.unit || 'DPS';
   const out = [];
@@ -356,11 +385,15 @@ function coach(me, tops, opt = {}) {
     const shared = BOSS_DEBUFF_RE.test(r.name);
     if (shared && opt.raid && keptUpBy(opt.raid, r.name)) continue;
     const sharedNote = shared ? (opt.raid ? ' Nobody else in your raid kept it up on this boss either.' : ' (Only needed if nobody else in the raid keeps it up.)') : '';
+    const gain = valueInGroup(r, rows, me), flame = r.name === 'Flame Shock' ? flameShockTip(r, rows, me, tops, minutes) : null;
+    const dotEvery = !flame && unit === 'DPS' && !shared ? (t => (t.length >= half ? middle(t.map(x => everyS(x, new RegExp('^' + r.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$')))) : null))(tops.filter(t => { const a = t.abil.find(x => x.key === r.key); return a && a.uses >= 2 && a.ticks >= a.uses * 2; })) : null;
+    const dotNote = dotEvery ? ` It does its damage over time, so put it up again when it runs out: they cast it about every ${Math.round(dotEvery)} s.` : '';
+    const totem = FIRE_TOTEM_RE.test(r.name) && rows.some(x => x !== r && FIRE_TOTEM_RE.test(x.name) && x.mine) ? ' Only one fire totem can stand at a time, so what your other fire totem did is taken out of the number.' : '';
     // 1. Evner de andre bruger, som du aldrig trykker på
     if (!r.mine && r.usedBy >= half && (r.topShare >= 0.03 || r.topCpm >= 0.5)) {
-      out.push({ kind: 'missing', icon: r.icon, title: `Start using ${r.name}`,
-        text: `${r.usedBy} of ${r.of} use it${dmg ? ` – it is ${(r.topShare * 100).toFixed(0)}% of their ${unit === 'HPS' ? 'healing' : 'damage'}` : ` – about ${Math.max(1, Math.round(r.topCpm * minutes))} times in a fight this long`}. You never cast it.` + sharedNote,
-        value: r.valCasts > 0 ? r.valCasts : null });
+      out.push({ kind: 'missing', icon: r.icon, for: r.name, title: flame ? 'Keep Flame Shock ticking between your Earth Shocks' : `Start using ${r.name}`,
+        text: flame || `${r.usedBy} of ${r.of} use it${dmg ? ` – it is ${(r.topShare * 100).toFixed(0)}% of their ${unit === 'HPS' ? 'healing' : 'damage'}` : ` – about ${Math.max(1, Math.round(r.topCpm * minutes))} times in a fight this long`}. You never cast it.` + sharedNote + dotNote + totem,
+        value: gain > 0 ? gain : null });
       continue;
     }
     if (!r.mine) continue;
@@ -370,10 +403,10 @@ function coach(me, tops, opt = {}) {
     // 2. For få casts af en evne de andre trykker meget på
     if (!auto && diff >Math.max(0.3, r.topCpm * 0.15) && r.usedBy >= half && r.topCpm >= 0.5) {
       const more = Math.round(diff * minutes);
-      out.push({ kind: 'more', icon: r.icon, title: `Cast ${r.name} more`,
-        text: `You cast it ${relPct(r.myCpm, r.topCpm)} less often than them: ${r.mine.uses} times, they about ${Math.round(r.topCpm * minutes)} in a fight this long (${more} more).` + sharedNote
-          + (r.topShare > r.myShare + 0.03 ? ` It is ${(r.topShare * 100).toFixed(0)}% of their ${unit === 'HPS' ? 'healing' : 'damage'}, ${(r.myShare * 100).toFixed(0)}% of yours.` : ''),
-        value: r.valCasts > 0 ? r.valCasts : null });
+      out.push({ kind: 'more', for: flame ? r.name : undefined, icon: r.icon, title: flame ? 'Keep Flame Shock ticking between your Earth Shocks' : `Cast ${r.name} more`,
+        text: flame || `You cast it ${relPct(r.myCpm, r.topCpm)} less often than them: ${r.mine.uses} times, they about ${Math.round(r.topCpm * minutes)} in a fight this long (${more} more).` + sharedNote
+          + (r.topShare > r.myShare + 0.03 ? ` It is ${(r.topShare * 100).toFixed(0)}% of their ${unit === 'HPS' ? 'healing' : 'damage'}, ${(r.myShare * 100).toFixed(0)}% of yours.` : '') + dotNote + totem,
+        value: gain > 0 ? gain : null });
     }
     // 3. Meget mere af en evne end de andre (tager tid fra bedre evner)
     else if (!auto && -diff > Math.max(0.8, r.topCpm * 0.6) && r.myShare < (best ? best.myShare : 1) && r.myShare < 0.15) {
@@ -401,7 +434,7 @@ function coach(me, tops, opt = {}) {
 
   // 6. Cooldowns: få casts pr. fight. Hvor mange og hvornår første gang? (opt.cds kommer fra cooldownRows i insight.js)
   if (opt.cds) for (const r of opt.cds) {
-    if (!['none', 'fewer', 'late'].includes(r.status) || out.some(o => o.kind === 'missing' && o.title === `Start using ${r.name}`)) continue;
+    if (!['none', 'fewer', 'late'].includes(r.status) || out.some(o => o.for === r.name)) continue;
     out.push({ kind: 'cooldown', icon: r.icon, title: r.status === 'none' ? `Use ${r.name}` : r.status === 'late' ? `Use ${r.name} earlier` : `Use ${r.name} more often`,
       text: `They used it ${r.inMyLife.toFixed(1)}× ${me.life ? 'in the time you were alive' : 'per fight'}, first at ${mmss(r.first)}. You: ${r.mine.length}×${r.mine.length ? `, first at ${mmss(r.mine[0])}` : ''}.`, value: null });
   }
@@ -418,7 +451,7 @@ function coach(me, tops, opt = {}) {
     const firsts = topCasts.map(m => (m.get(id) || [])[0]).filter(x => x != null);
     const topFirst = firsts.length ? firsts.sort((a, b) => a - b)[Math.floor(firsts.length / 2)] : null;
     const name = nameOf(id), icon = iconOf(id);
-    if (!mineN && out.some(o => o.kind === 'missing' && o.title === `Start using ${name}`)) continue; // allerede nævnt
+    if (out.some(o => o.for === name)) continue; // allerede nævnt
     if (mineN < Math.round(topN) - 0.01 || (myFirst != null && topFirst != null && myFirst - topFirst > 20000)) {
       cds.push({ kind: 'cooldown', icon, title: mineN ? `Use ${name} sooner and more often` : `Use ${name}`,
         text: `They use it ${topN.toFixed(1)}× per fight, first at ${topFirst != null ? mmss(topFirst) : '?'}. You: ${mineN}×` + (myFirst != null ? `, first at ${mmss(myFirst)}.` : '.') +
