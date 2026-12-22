@@ -30,6 +30,10 @@ export async function loadKit(out) {
   return import('file://' + tmp);
 }
 
+// WCL skriver "Sunder Armor (Rank 5)". Beregningerne slår op på det rene navn, fx for at finde threat.
+const plain = n => (typeof n === 'string' ? n.replace(/ \(Rank \d+\)$/, '') : n);
+const plainAll = x => JSON.parse(JSON.stringify(x), (k, v) => (k === 'name' ? plain(v) : v));
+
 // Læser én kamp og svarer i v1-format. Alt huskes, så flere spillere i samme kamp ikke koster ekstra.
 export function reader(gql, code, fightId) {
   const memo = new Map();
@@ -39,7 +43,7 @@ export function reader(gql, code, fightId) {
     const r = await report(`fights(fightIDs:[${fightId}]) { id encounterID name kill startTime endTime size friendlyPlayers friendlyPets { id petOwner } enemyNPCs { id gameID } gameZone { id } }
       masterData { abilities { gameID name icon type } actors { id name type subType gameID icon petOwner server } }`, 2);
     const f = r.fights[0]; if (!f) throw new Error('fight not found');
-    const actors = new Map(r.masterData.actors.map(a => [a.id, a])), ab = new Map(r.masterData.abilities.map(a => [a.gameID, { guid: a.gameID, name: a.name, abilityIcon: a.icon, type: Number(a.type) || a.type }]));
+    const actors = new Map(r.masterData.actors.map(a => [a.id, a])), ab = new Map(r.masterData.abilities.map(a => [a.gameID, { guid: a.gameID, name: plain(a.name), abilityIcon: a.icon, type: Number(a.type) || a.type }]));
     const fights = [{ id: f.id, boss: f.encounterID, start_time: f.startTime, end_time: f.endTime, name: f.name, kill: f.kill, size: f.size, zoneID: f.gameZone && f.gameZone.id }];
     const act = (id, type) => { const a = actors.get(id) || { id, name: String(id) }; return { id, name: a.name, type: type || a.subType || a.type, icon: a.icon || a.subType || '', guid: a.gameID, server: a.server, fights: [{ id: f.id }] }; };
     const friendlies = (f.friendlyPlayers || []).map(id => act(id));
@@ -60,6 +64,7 @@ export function reader(gql, code, fightId) {
         for (const ev of (x && x.data) || []) {
           const a = ev.abilityGameID;
           if (a != null) { ev.ability = m.ab.get(a) || { guid: a, name: 'Spell ' + a }; delete ev.abilityGameID; }
+          if (ev.auras) ev.auras = ev.auras.map(x => ({ ...x, name: plain(x.name) }));
           ev.sourceIsFriendly = m.friendly(ev.sourceID); ev.targetIsFriendly = m.friendly(ev.targetID);
           out.push(ev);
         }
@@ -70,7 +75,7 @@ export function reader(gql, code, fightId) {
     table: (view, _r, o = {}) => once(`t:${view}:${JSON.stringify(o)}`, async () => {
       const m = await meta();
       const x = (await report(`x: table(dataType:${VIEWS[view]}, ${range(m)}${o.abilityid != null ? `, abilityID:${o.abilityid}` : ''}${o.sourceid != null ? `, ${view === 'buffs' ? 'targetID' : 'sourceID'}:${o.sourceid}` : ''}${o.hostility ? ', hostilityType:Enemies' : ''}${o.filter ? `, filterExpression:${q(o.filter)}` : ''})`, 2)).x;
-      return (x && x.data) || x || {};
+      return plainAll((x && x.data) || x || {});
     }),
     buffs(r, start, end, sourceId) { return this.table('buffs', r, { sourceid: sourceId }); },
     bossDebuffs(r, start, end, name) { return this.table('debuffs', r, { hostility: 1, ...(name ? { filter: `source.name="${name}"` } : {}) }); },
@@ -93,7 +98,7 @@ export function pullInfo(kit, ci) {
     ...(t.talents ? { tree: t.talents } : {}),
     ench: Object.fromEntries((ci.gear || []).map((g, i) => [i, [g.permanentEnchant || 0, g.temporaryEnchant || 0]]).filter(([, x]) => x[0] || x[1])),
     base: { str: ci.strength, agi: ci.agility, sta: ci.stamina, int: ci.intellect, spi: ci.spirit, armor: ci.armor }, faction: ci.faction,
-    own: [...new Set((ci.auras || []).filter(a => a.source === ci.sourceID).map(a => a.name).filter(Boolean))],
+    own: [...new Set((ci.auras || []).filter(a => a.source === ci.sourceID).map(a => plain(a.name)).filter(Boolean))],
   };
 }
 export function healerOut(h) {
@@ -128,7 +133,7 @@ export async function deepFight(kit, gql, code, fight, players) {
     const h = kit.healerFightSummary(model);
     out.heal = Object.fromEntries(h.healers.map(x => [x.name, { ...healerOut(x), rank: JSON.parse(JSON.stringify(kit.healerRank(x, m.f.encounterID) || null, (k, v) => r3(v))) }]));
     out.raid = h.raid; out.tanks = h.tanks; out.dead = JSON.parse(JSON.stringify(h.deaths, (k, v) => r3(v)));
-  } catch (e) { out.healErr = String(e.message).slice(0, 120); }
+  } catch (e) { if (/OutOfPoints/.test(e.constructor.name)) throw e; out.healErr = String(e.message).slice(0, 120); }
   out.tank = {};
   for (const p of players.filter(p => p.role === 'tanks')) {
     try { const d = await kit.fetchTankFight(rd, code, fight.id, p.id); out.tank[p.name] = tankOut(kit.tankMetrics(d, model)); }
