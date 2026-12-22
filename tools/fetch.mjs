@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-const { summarize, matchRoster, looseName, talentSplit, fixSpec } = createRequire(import.meta.url)('../site/calc.js');
+const { summarize, matchRoster, looseName, talentSplit, fixSpec, swingsOf, targetsOf } = createRequire(import.meta.url)('../site/calc.js');
 
 const OUT = process.argv[2] || 'data';
 const { WCL_ID, WCL_SECRET, LOGS_URL } = process.env;
@@ -103,16 +103,17 @@ async function playerTables(list, withEvents) {
       debuffs: table(dataType:Debuffs, hostilityType:Enemies, ${f}, sourceID:${p.id})
       ${p.tank ? `taken: table(dataType:DamageTaken, ${f}, sourceID:${p.id})` : ''}
       ${p.all ? '' : `all: table(dataType:${mainType(p.role)}, ${f})`}
+      ${p.role === 'healers' ? '' : `tgt: table(dataType:DamageDone, ${f}, sourceID:${p.id}, viewBy:Target)`}
       ${withEvents ? `events(dataType:Casts, ${f}, sourceID:${p.id}, limit:4000) { data }` : ''} }`;
   });
-  const cost = list.reduce((a, p) => a + 4 + (p.tank ? 1 : 0) + (p.all ? 0 : 1) + (withEvents ? 1 : 0), 1);
+  const cost = list.reduce((a, p) => a + 4 + (p.role === 'healers' ? 0 : 1) + (p.tank ? 1 : 0) + (p.all ? 0 : 1) + (withEvents ? 1 : 0), 1);
   const d = await gql(`{ reportData { ${parts.join('\n')} } }`, {}, cost);
   return list.map((p, i) => {
     const r = d.reportData['r' + i];
     if (!r) return null;
     const allEntries = data(p.all || r.all).entries || [];
     return {
-      main: data(r.main), casts: data(r.casts), buffs: data(r.buffs), debuffs: data(r.debuffs), taken: r.taken ? data(r.taken) : null,
+      main: data(r.main), casts: data(r.casts), buffs: data(r.buffs), debuffs: data(r.debuffs), taken: r.taken ? data(r.taken) : null, tgt: r.tgt ? data(r.tgt) : null,
       allEntry: allEntries.find(e => e.id === p.id) || allEntries.find(e => e.name === p.name) || {},
       events: r.events ? (r.events.data || []).filter(e => e.sourceID === p.id) : null,
     };
@@ -366,7 +367,8 @@ async function updateFight(rep, fight) {
   try {
     for (const group of chunk(list, 4)) {
       const got = await attempt(`players on ${fight.name}`, () => playerTables(group.map(d => ({
-        code: rep.code, fight, id: d.id, name: d.name, role: d.role, tank: d.role === 'tanks' || (d.type === 'Druid' && specOf(d) === 'Feral'), // en Feral kan være bear-tank all: d.role === 'healers' ? sh.hall : sh.dall,
+        code: rep.code, fight, id: d.id, name: d.name, role: d.role, tank: d.role === 'tanks' || (d.type === 'Druid' && specOf(d) === 'Feral'), // en Feral kan være bear-tank
+        all: d.role === 'healers' ? sh.hall : sh.dall,
       })), true));
       if (!got) continue;
       group.forEach((d, i) => {
@@ -388,6 +390,27 @@ async function updateFight(rep, fight) {
   status.fights++;
   console.log(`  ${rep.code} ${fight.name}: ${Object.keys(cur.players).length} players`);
   return cur;
+}
+
+// Skade pr. fjende (adds) og hvordan bossens slag landede på tanks, for spillere der blev hentet før 22/12-2026. 1-2 point pr. spiller.
+// list: [{ code, fight, id, tank, s }] – s (opsummeringen) udfyldes direkte
+async function addExtras(list) {
+  let n = 0;
+  for (const group of chunk(list, 12)) await attempt('damage per enemy', async () => {
+    const d = await gql(`{ reportData { ${group.map((p, i) => { const f = `fightIDs:[${p.fight.id}], startTime:${p.fight.startTime}, endTime:${p.fight.endTime}, sourceID:${p.id}`;
+      return `r${i}: report(code:${q(p.code)}) { tgt: table(dataType:DamageDone, ${f}, viewBy:Target) ${p.tank ? `taken: table(dataType:DamageTaken, ${f})` : ''} }`; }).join('\n')} } }`, {}, group.reduce((a, p) => a + (p.tank ? 2 : 1), 1));
+    group.forEach((p, i) => { const r = d.reportData['r' + i]; if (!r) return; p.s.tgt = targetsOf(data(r.tgt)); if (r.taken) p.s.swings = swingsOf(data(r.taken)) || undefined; n++; });
+  });
+  return n;
+}
+const EXTRA_MS = 8 * 864e5; // kun de seneste raids: resten er sjældent noget, folk kigger på igen
+async function backfillExtras(rep, fight) {
+  if (Date.now() - rep.start > EXTRA_MS) return;
+  const file = `fights/${rep.code}-${fight.id}.json`, cur = read(file, null);
+  if (!cur || !cur.done || cur.extra) return;
+  const n = await addExtras(Object.values(cur.players).filter(p => p.role !== 'healers' && !p.s.tgt).map(p => ({ code: rep.code, fight, id: p.id, tank: p.role === 'tanks', s: p.s })));
+  cur.extra = 1; write(file, cur);
+  if (n) console.log(`  damage per enemy on ${fight.name}: ${n} players`);
 }
 
 // ---------- 4 + 5. Andre spillere at sammenligne med ----------
@@ -537,6 +560,7 @@ if (!WCL_ID || !WCL_SECRET) {
       save();
       if (res && recent.includes(rep)) fights.push([rep, fight, res]);
     }
+    for (const [rep, fight] of fights) await attempt('extras ' + fight.name, () => backfillExtras(rep, fight));
     const world = new Map(), peers = new Map();
     for (const [rep, fight, res] of fights) for (let [name, p] of Object.entries(res.players)) {
       if (!p.spec) continue;

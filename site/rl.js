@@ -29,7 +29,7 @@ const rlRefresh = () => { const h = new URLSearchParams(location.hash.slice(1));
 async function rlSignIn() { try { await firebase.auth().signInWithPopup(new firebase.auth.GoogleAuthProvider()); } catch (e) { if (!/popup-closed|cancelled/.test(e.code || '')) toast(e.message); } }
 
 const RL_CONSUMES = [
-  ['Flask / elixir', /flask|elixir|mongoose|of the giants|greater arcane|supreme power|shadow power|fire power|frost power|firepower|agility|sages|fortitude|defense/i, 0.5],
+  ['Flask / elixir', { test: n => CONSUME_CATS[0][1]({ name: n }) || CONSUME_CATS[1][1]({ name: n }) || /firewater/i.test(n) }, 0.5],
   ['Food', /well fed|nourished|food/i, 0.5],
 ];
 const RL_BUFFS = [['Intellect', /arcane (intellect|brilliance)/i, 'Mage'], ['Mark of the Wild', /(mark|gift) of the wild/i, 'Druid'], ['Fortitude', /fortitude/i, 'Priest'], ['Blessing', /blessing of/i, 'Paladin'], ['Spirit', /divine spirit|prayer of spirit/i, 'Priest']];
@@ -109,9 +109,12 @@ function rlRows(fights) {
   for (const { d } of fights) for (const p of Object.values(d.players)) for (const g of (p.s.gear && p.s.gear.items) || []) { slotAll.set(g.slot, (slotAll.get(g.slot) || 0) + 1); if (g.ench) slotHave.set(g.slot, (slotHave.get(g.slot) || 0) + 1); }
   const usual = slot => (slotHave.get(slot) || 0) >= 0.5 * (slotAll.get(slot) || 1);
   for (const { f, d } of fights) for (const [name, p] of Object.entries(d.players)) {
-    const r = by.get(name) || by.set(name, { name, cls: p.cls, role: p.role, n: 0, cons: RL_CONSUMES.map(() => 0), miss: { cons: RL_CONSUMES.map(() => []), pot: [], weapon: [], deaths: [] }, pots: 0, deaths: 0, active: [], weapon: 0, weaponN: 0, ench: new Set(), parses: [] }).get(name);
+    const r = by.get(name) || by.set(name, { name, cls: p.cls, role: p.role, n: 0, cons: RL_CONSUMES.map(() => 0), miss: { cons: RL_CONSUMES.map(() => []), pot: [], weapon: [], deaths: [] }, pots: 0, deaths: 0, dead: 0, deadAt: [], time: 0, active: [], weapon: 0, weaponN: 0, ench: new Set(), parses: [] }).get(name);
     const kp = RL.rep && RL.rep.chars && RL.rep.chars[name] && RL.rep.chars[name].k[f.id]; if (kp && kp.p != null) r.parses.push([shortBoss(f.name), kp.p]);
-    const s = p.s, boss = shortBoss(f.name); r.n++;
+    // Tiden som død tæller ikke imod folk: oppetider måles på den tid, de var i live
+    const s = aliveView(p.s, lifeOf(p.s, { died: diedIn(d, name), cls: p.cls })), boss = shortBoss(f.name); r.n++;
+    if (s.life) { r.dead += s.life.sec; r.deadAt.push(`${boss}: ${clock(s.life.first)}, dead ${clock(s.life.sec)}`); }
+    r.time += s.fullDur;
     RL_CONSUMES.forEach(([, re, min], i) => { if ((s.auras || []).some(a => re.test(a.name) && a.uptime >= min)) r.cons[i]++; else r.miss.cons[i].push(boss); });
     const potted = (s.pots || 0) + (s.casts || []).filter(c => POTION_RE.test(c.name) && !/healthstone/i.test(c.name)).reduce((a, c) => a + c.count, 0) > 0;
     if (potted) r.pots++; else r.miss.pot.push(boss);
@@ -154,12 +157,12 @@ function rlPlayers(fights) {
   const rows = rlRows(fights);
   const cell = (ok, txt, miss) => `<td class="num ${ok ? 'ok-txt' : 'bad-txt'}"${!ok && miss && miss.length ? ` title="Missing on: ${esc(miss.join(', '))}"` : ''}>${txt}</td>`;
   return `<div class="card table-wrap"><h3>Players</h3>${how('exact', 'Each column counts boss kills in this raid. Red means it was missing on at least one boss. Sorted by most things to fix. Parse is the Warcraft Logs percentile against everyone of the same spec on the same boss – hover it for each boss.')}
-    <table class="cmp rl"><thead><tr><th>Player</th><th class="num">Kills</th><th class="num">Flask / elixir</th><th class="num">Food</th><th class="num">Potion used</th><th class="num">Weapon oil/stone</th><th>Enchants</th><th class="num">Deaths</th><th class="num" title="Time spent casting or attacking">Active</th><th class="num" title="Warcraft Logs parse: how your DPS/HPS ranks against everyone of the same spec on the same boss (0–100)">Parse</th></tr></thead><tbody>
+    <table class="cmp rl"><thead><tr><th>Player</th><th class="num">Kills</th><th class="num">Flask / elixir</th><th class="num">Food</th><th class="num">Potion used</th><th class="num">Weapon oil/stone</th><th>Enchants</th><th class="num">Deaths</th><th class="num" title="Share of all boss kills spent dead">Time dead</th><th class="num" title="Time spent casting or attacking">Active</th><th class="num" title="Warcraft Logs parse: how your DPS/HPS ranks against everyone of the same spec on the same boss (0–100)">Parse</th></tr></thead><tbody>
     ${rows.map(r => `<tr><td><a href="${link({ p: r.name })}" style="color:${CLASS_COLOR[r.cls] || 'inherit'}">${esc(r.name)}</a> <span class="muted small">${esc(r.role === 'healers' ? 'healer' : r.role === 'tanks' ? 'tank' : '')}</span></td><td class="num">${r.n}</td>
       ${cell(r.cons[0] === r.n, `${r.cons[0]}/${r.n}`, r.miss.cons[0])}${cell(r.cons[1] === r.n, `${r.cons[1]}/${r.n}`, r.miss.cons[1])}${cell(r.pots === r.n, `${r.pots}/${r.n}`, r.miss.pot)}
       ${r.weaponN ? cell(r.weapon === r.weaponN, `${r.weapon}/${r.weaponN}`, r.miss.weapon) : '<td class="num muted">–</td>'}
       <td class="${r.ench.size ? 'bad-txt' : 'ok-txt'} small">${r.ench.size ? esc([...r.ench].join(', ')) : 'all'}</td>
-      ${cell(!r.deaths, r.deaths, r.miss.deaths)}<td class="num ${r.act != null && r.act < 0.85 ? 'bad-txt' : ''}">${pct(r.act, 0)}</td><td class="num"${r.parses.length ? ` title="${esc(r.parses.map(([b, v]) => `${b}: ${Math.floor(v)}`).join(", "))}"` : ""}>${parse(r.parse)}</td></tr>`).join('')}</tbody></table></div>`;
+      ${cell(!r.deaths, r.deaths, r.miss.deaths)}<td class="num ${r.dead / r.time > 0.1 ? 'bad-txt' : ''}"${r.deadAt.length ? ` title="${esc(r.deadAt.join(' · '))}"` : ''}>${r.dead ? pct(r.dead / r.time, 0) : '–'}</td><td class="num ${r.act != null && r.act < 0.85 ? 'bad-txt' : ''}">${pct(r.act, 0)}</td><td class="num"${r.parses.length ? ` title="${esc(r.parses.map(([b, v]) => `${b}: ${Math.floor(v)}`).join(", "))}"` : ""}>${parse(r.parse)}</td></tr>`).join('')}</tbody></table></div>`;
 }
 
 // Boss-debuffs: hvor længe var de oppe, når der var en der kunne lægge dem?

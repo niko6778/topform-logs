@@ -48,7 +48,7 @@ async function viewGuide(h) {
   const fight = { enc: enc.id, size: zone.size, diff: zone.diff };
   const file = await getJson(`tops/${topKey(fight, spec)}.json`);
   const title = `<h2 class="section" style="margin-top:18px"><span style="color:${CLASS_COLOR[spec.cls] || 'inherit'}">${esc(spec.spec)} ${esc(spec.cls)}</span> on ${esc(enc.name)} <span class="muted small">${esc(zone.name)} ${sizeName(zone)}</span></h2>`;
-  const tops = ((file && file.tops) || []).map(unpack);
+  const tops = dropDead(((file && file.tops) || []).map(x => unpack(x, { cls: spec.cls })));
   if (!tops.length) {
     const left = IDX.progress && IDX.progress.queue && IDX.progress.queue.guides;
     return head + picker + title + `<div class="card"><p class="empty">${file && file.done ? `No ranked ${esc(spec.spec)} ${esc(spec.cls)} kills on this boss yet.` : `Not collected yet.${left ? ` ${left} guides are waiting – your raid's bosses come first.` : ''} It fills in over the next updates.`}</p></div>`;

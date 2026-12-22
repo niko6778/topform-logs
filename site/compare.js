@@ -90,9 +90,10 @@ function viewPlayer(rep, A) {
   // Statistik-tabel: du / dit niveau / verdens top
   const P = groups.peers, W = groups.world;
   const statRows = [
-    [unit, me.perSec, s => s.perSec, {}],
+    [`${unit}${me.life ? ' while alive' : ''}`, me.perSec, s => s.perSec, {}],
+    me.life ? [`${unit}, whole fight`, me.fullPerSec, s => s.fullPerSec, {}] : null,
     ['Item level', me.gear.ilvl, s => s.gear && s.gear.ilvl, { f: fmt1 }],
-    ['Fight length', me.dur, s => s.dur, { f: v => secs(v * 1000), higherIsBetter: false }],
+    ['Fight length', me.fullDur, s => s.fullDur || s.dur, { f: v => secs(v * 1000), higherIsBetter: false }],
     me.activePct != null ? ['Active time', me.activePct, s => s.activePct, { asPct: true }] : null,
     ['Casts per minute', cpmOf(me), cpmOf, { f: fmt1, rel: true }],
     ['Crit %', me.critPct, s => s.critPct, { asPct: true }],
@@ -112,14 +113,14 @@ function viewPlayer(rep, A) {
       return `<tr><td>${esc(name)}</td><td class="num"><b>${show(mine, o)}</b> ${delta(mine, cmp, o)}</td><td class="num ${group === 'peers' ? 'hl' : ''}">${p == null ? '<span class="muted">–</span>' : show(p, o)}</td><td class="num ${group === 'world' ? 'hl' : ''}">${w == null ? '<span class="muted">–</span>' : show(w, o)}</td></tr>`; }).join('')}
     </tbody></table>`;
 
-  const advice = coach(me, tops, { unit, role, raid: A.raid });
-  const top3 = advice.filter(a => a.value > 0).slice(0, 3);
+  const pauses = sharedPauses(me, tops, A.raid || [], role === 'healers');
+  const advice = coach(me, tops, { unit, role, raid: A.raid, raidBuffs: RAID_BUFF_RE, pauses, cds: cooldownRows(me, tops, A.night) });
+  const gearRows = compareGear(me, tops), cons = consumeRows(me, tops), luck = luckOf(me, A.night || []);
   const gap = (avg(tops, s => s.perSec) || 0) - me.perSec;
   const diffCard = `<div class="card"><h3>Biggest differences</h3>${how('exact', `Numbers come straight from Warcraft Logs. Their column is an average of only ${tops.length} players, so one unusual kill can move it.`)}
       <p class="small muted" style="margin:2px 0 10px">You against ${label[group].toLowerCase()} (${tops.length} players)${gap > 0 ? ` – they do <b>${fmt(gap)} more ${unit}</b>` : ''}. The green/red number shows how far you are from them.</p>
       <div class="diff-grid"><div class="table-wrap">${statTable}</div>
-      <div>${top3.length ? `<h4>Where the ${unit} is</h4><ol class="quick">${top3.map(a => `<li>${abilityIcon(a)}<span><b>${esc(a.title)}</b></span><b class="gain">+${fmt(a.value)}</b></li>`).join('')}</ol>` : ''}
-        ${me.stats && me.stats.crit ? `<p class="small muted">Your crit rating: ${me.stats.crit}. Hit rating is not in the logs, so hit is judged from how often your attacks missed (rows above and in the gear check).</p>` : ''}</div></div>
+      <div>${me.stats && me.stats.crit ? `<p class="small muted">Your crit rating: ${me.stats.crit}. Hit rating is not in the logs, so hit is judged from how often your attacks missed (rows above and in the gear check).</p>` : ''}</div></div>
     </div>`;
 
   const coachCard = `<div class="card"><h3>Rotation coach</h3>${how('est', `Worked out by comparing your casts with ${tops.length} players. It can't see fight jobs (kiting, interrupts, dispels, moving) – if a tip doesn't fit what you were asked to do, ignore it.`)}
@@ -176,11 +177,21 @@ function viewPlayer(rep, A) {
   const whoCard = `<div class="card table-wrap"><h3>Who you're compared with</h3>${how(group === 'peers' ? 'est' : 'exact', group === 'peers' ? 'Players a bit above your ranking with similar item level and kill time – picked automatically, so they may have had a different job in their raid.' : 'The top-ranked players for your class and spec on this boss, straight from Warcraft Logs.')}
       <table><thead><tr><th class="num">World rank</th><th>Player</th><th class="num">${unit}</th><th class="num">Time</th><th class="num">Item level</th><th class="num">Active</th><th class="num">Crit</th><th></th></tr></thead>
       <tbody>${tops.map(t => `<tr><td class="num muted">#${t.rk.rank}</td><td><b>${esc(t.rk.name)}</b> <span class="muted small">${esc(t.rk.guild || '')}</span></td>
-        <td class="num">${fmt(t.perSec)}</td><td class="num">${secs(t.dur * 1000)}</td><td class="num">${fmt1(t.gear && t.gear.ilvl || t.rk.il)}</td><td class="num">${pct(t.activePct)}</td><td class="num">${pct(t.critPct)}</td>
+        <td class="num">${fmt(t.fullPerSec)}</td><td class="num">${secs(t.fullDur * 1000)}${t.life ? ` <span title="${t.life.est ? 'Stopped casting – probably died' : 'Died'} at ${clock(t.life.first)}">💀</span>` : ''}</td><td class="num">${fmt1(t.gear && t.gear.ilvl || t.rk.il)}</td><td class="num">${pct(t.activePct)}</td><td class="num">${pct(t.critPct)}</td>
         <td><a href="https://www.warcraftlogs.com/reports/${esc(t.code)}#fight=${t.fight.id}&source=${t.actor.id}" target="_blank" rel="noopener">log ↗</a></td></tr>`).join('')}</tbody></table>
+      ${A.dropped && A.dropped[group] ? `<p class="small muted" style="margin:8px 0 0">${A.dropped[group]} more left out because they were dead for a large part of their own kill.</p>` : ''}
       ${groups[other].length ? `<p class="small" style="margin:10px 0 0"><a href="#" data-group="${other}">Compare with ${label[other].toLowerCase()} instead →</a></p>` : ''}</div>`;
 
-  return header + diffCard + coachCard + curveCard(me, tops, unit, label[group].toLowerCase(), A.raid || []) + gearCard(me, tops, label[group].toLowerCase()) + trinketTalentCard({ ...me, cls }, tops, unit, label[group].toLowerCase()) + abilTable + aurasCard + castsCard + timelineCard(me, tops, fight) + whoCard;
+  // Simulator: den har vi ikke selv, men Parse Mirror kan køre WoWSims på netop dette kill
+  const simCard = role === 'dps' ? `<div class="card"><h3>Simulate it</h3><p class="small" style="margin:4px 0 8px">What a new item, flask or raid buff is worth in ${unit} needs a simulator, and this site doesn't have one. Parse Mirror (made by the guild Nordens Paris) runs WoWSims on this exact kill in your browser.${me.life ? ' <b>You died here, and their simulation fights the whole kill</b>, so pick a kill you survived.' : ''}</p>
+    <a class="btn small" href="https://parse-mirror.onrender.com/?r=${encodeURIComponent(rep.code)}&f=${fight.id}&s=${actor.id}&tab=Sim" target="_blank" rel="noopener">Open this kill in Parse Mirror ↗</a></div>` : '';
+  const who = label[group].toLowerCase(), m2 = { ...me, cls, spec, role };
+  return header + deathCard(me, unit) + ptabs([
+    ['overview', 'Overview', fixFirst(me, tops, advice, gearRows, cons, unit) + gapCard(me, tops, unit, who, luck) + contextCard(me, tops, who, fight.name) + (role === 'tanks' ? tankCard(me, tops) : '') + diffCard + curveCard(me, tops, unit, who, A.raid || [])],
+    ['rotation', 'Rotation', coachCard + pauseCard(me, pauses, unit) + cooldownCard(me, tops, A.night) + abilTable + timelineCard(me, tops, fight)],
+    ['gear', 'Gear & consumables', gearCard(m2, tops, who) + consumeCard(me, tops, cons) + trinketTalentCard(m2, tops, unit, who) + aurasCard + castsCard + simCard],
+    ['players', 'Players', whoCard],
+  ]);
 }
 
 // Når der ingen at sammenligne med er: vis bare spillerens egne tal
@@ -224,7 +235,7 @@ function gearCard(me, tops, who) {
   const item = g => g ? `<span style="color:${QUALITY[g.q] || 'inherit'}">${esc(g.name || 'item ' + g.id)}</span> <span class="muted small">${g.il || ''}</span>` : '<span class="muted">–</span>';
   return `<div class="card table-wrap"><h3>Gear check</h3>${how('exact', 'Items and enchants are exact. Hit: misses also include dodges, parries and resists, so a high number can be your position, not only missing hit rating.')}
     <p class="small muted" style="margin:2px 0 8px">Your item level ${fmt1(me.gear.ilvl)}${tops.length ? `, ${who} ${fmt1(meanOrNull(tops.map(t => t.gear && t.gear.ilvl).filter(Boolean)))}` : ''}. ${todo.length ? `<b class="bad-txt">${todo.length} thing${todo.length > 1 ? 's' : ''} to fix.</b>` : tops.length ? '<span class="ok-txt">Enchants look complete.</span>' : ''}</p>
-    ${mm != null || sm != null ? `<h4>Hit</h4><ul class="hit">${hitLine('Melee / auto attacks', mm, tm)}${hitLine('Spells and abilities', sm, ts)}</ul>` : ''}
+    ${mm != null || sm != null ? `<h4>Hit</h4><ul class="hit">${hitLine('Melee / auto attacks', mm, tm)}${hitLine('Spells and abilities', sm, ts)}${hitGearLine(me, tops, me.cls, me.spec, me.role)}</ul>` : ''}
     <table class="cmp gear"><thead><tr><th>Slot</th><th>Your item</th><th>Your enchant</th>${tops.length ? '<th>Most used enchant</th><th class="num">Their ilvl</th>' : ''}<th></th></tr></thead>
     <tbody>${rows.filter(r => r.mine || r.n).map(r => `<tr class="${r.todo ? 'missing' : ''}"><td class="muted small">${esc(r.name)}</td><td>${item(r.mine)}</td>
       <td>${r.mine && r.mine.ench ? esc(r.mine.ench) : '<span class="muted">none</span>'}${r.mine && r.mine.temp ? `<div class="small muted">${esc(r.mine.temp)}</div>` : ''}</td>
@@ -319,7 +330,7 @@ function timelineCard(me, tops, fight) {
 function timelineInner() {
   const { me, others, fight, zoom, who } = TL;
   const other = others[who] || null;
-  const myLen = fight.endTime - fight.startTime, otherLen = other ? other.dur * 1000 : 0;
+  const myLen = fight.endTime - fight.startTime, otherLen = other ? (other.fullDur || other.dur) * 1000 : 0;
   const full = Math.max(myLen, otherLen);
   const len = zoom ? Math.min(zoom * 1000, full) : full;
   const step = len <= 20e3 ? 2e3 : len <= 60e3 ? 5e3 : len <= 180e3 ? 15e3 : 30e3;
@@ -334,13 +345,14 @@ function timelineInner() {
     const byAb = new Map();
     for (const e of s.events) (byAb.get(e.abilityGameID) || byAb.set(e.abilityGameID, []).get(e.abilityGameID)).push(e.timestamp);
     const cds = [...byAb.entries()].filter(([, ts]) => ts.length <= 12).sort((a, b) => a[1][0] - b[1][0]);
-    const gaps = idleGaps(s.events.map(e => [e.timestamp, e.abilityGameID]), null, id => nameOf(s, id).name, ownLen, 2500);
+    const gaps = pausesOf(s, 2500);
+    const dead = ((s.life && s.life.spans) || []).filter(([a]) => a < len);
     const inView = gaps.filter(g => g.from < len);
     const over = ownLen < len ? `<span class="tl-over" style="left:${pos(ownLen)}" title="Fight over at ${secs(ownLen)}"></span>` : '';
     const castsLane = zoom ? `<div class="tl-row"><span class="tl-name"><b>Every cast</b></span><div class="tl-lane icons">${grid}${evs.map(e => { const ab = nameOf(s, e.abilityGameID);
       return `<span class="tl-ic" style="left:${pos(e.timestamp)}" title="${esc(ab.name)} at ${secs(e.timestamp)}">${ab.icon ? `<img src="${esc(ICON(ab.icon))}" alt="" loading="lazy">` : ''}</span>`; }).join('')}${over}</div></div>` : '';
     return `<div class="tl-block"><div class="tl-head"><b>${esc(label)}</b> <span class="small muted">${evs.length} casts${zoom ? ` in the first ${secs(len)}` : ''} · ${inView.length} pauses of 2.5 s+ · ${secs(inView.reduce((a, g) => a + Math.min(g.to, len) - g.from, 0))} without casting${ownLen < len ? ` · kill at ${secs(ownLen)}` : ''}</span></div>
-      <div class="tl-row"><span class="tl-name muted small">Pauses</span><div class="tl-lane gaps">${grid}${inView.map(g => `<span class="tl-gap" style="left:${pos(g.from)};width:${((Math.min(g.to, len) - g.from) / len * 100).toFixed(3)}%" title="No casts ${secs(g.from)}–${secs(g.to)} (${(g.len / 1000).toFixed(1)}s)"></span>`).join('')}${over}</div></div>
+      <div class="tl-row"><span class="tl-name muted small">Pauses</span><div class="tl-lane gaps">${grid}${inView.map(g => `<span class="tl-gap" style="left:${pos(g.from)};width:${((Math.min(g.to, len) - g.from) / len * 100).toFixed(3)}%" title="No casts ${secs(g.from)}–${secs(g.to)} (${(g.len / 1000).toFixed(1)}s)"></span>`).join('')}${dead.map(([a, b]) => `<span class="tl-dead" style="left:${pos(a)};width:${((Math.min(b, len) - a) / len * 100).toFixed(3)}%" title="Dead ${secs(a)}–${secs(b)}">💀</span>`).join('')}${over}</div></div>
       ${castsLane}
       ${cds.map(([id, ts]) => { const ab = nameOf(s, id); const shown = ts.filter(t => t <= len);
         return `<div class="tl-row"><span class="tl-name">${ab.icon ? abilityIcon(ab) : ''} ${esc(ab.name)} <span class="muted small">×${ts.length} · first ${secs(ts[0])}</span></span><div class="tl-lane">${grid}${shown.map(t =>
@@ -462,15 +474,17 @@ function raidCompareCard(ours, rep, f, file) {
 // Groft regnet: hvert cast tæller med det, spellen gør i gennemsnit pr. cast (DoTs og HoTs tælles når de castes).
 // Auto attacks og procs (uden casts) fordeles jævnt. Kampene deles i lige store bidder, så forskellige kamplængder kan sammenlignes.
 const BUCKETS = 12;
-function fightCurve(s) {
+// part: kun den første del af kampen (når du døde undervejs, sammenlignes med samme del af deres kamp)
+function fightCurve(s, part = 1) {
   if (!s.ev || !s.ev.length) return null;
-  const durMs = s.dur * 1000, bucketSec = s.dur / BUCKETS;
+  const durMs = s.dur * part * 1000, bucketSec = s.dur * part / BUCKETS;
   const perCast = new Map(), castIds = new Set(s.ev.map(([, id]) => id));
   for (const a of s.abil) if (a.uses && !String(a.key).startsWith('pet:')) perCast.set(a.id, (perCast.get(a.id) || 0) + a.total / a.uses);
   const counted = s.abil.filter(a => perCast.has(a.id) && castIds.has(a.id) && !String(a.key).startsWith('pet:')).reduce((x, a) => x + a.total, 0);
-  const base = Math.max(0, s.total - counted) / BUCKETS; // auto attacks, procs, pets
+  const base = Math.max(0, s.total - counted) * part / BUCKETS; // auto attacks, procs, pets
   const amount = Array(BUCKETS).fill(base), casts = Array.from({ length: BUCKETS }, () => new Map());
   for (const [t, id] of s.ev) {
+    if (t > durMs) continue;
     const b = Math.min(BUCKETS - 1, Math.max(0, Math.floor(t / durMs * BUCKETS)));
     amount[b] += perCast.get(id) || 0;
     casts[b].set(id, (casts[b].get(id) || 0) + 1);
@@ -479,7 +493,9 @@ function fightCurve(s) {
 }
 function curveCard(me, tops, unit, who, raid = []) {
   const mine = fightCurve(me);
-  const theirs = tops.map(fightCurve).filter(Boolean);
+  // Døde du og kom ikke op igen, er resten af deres kamp ikke med
+  const part = me.life && me.life.back == null ? me.dur / me.fullDur : 1;
+  const theirs = tops.map(t => fightCurve(t, part)).filter(Boolean);
   if (!mine || !theirs.length) return '';
   const avgRate = mine.rate.map((_, i) => mean(theirs.map(c => c.rate[i])));
   const ratio = mine.rate.map((v, i) => (avgRate[i] ? v / avgRate[i] : 1));
@@ -521,13 +537,17 @@ function curveCard(me, tops, unit, who, raid = []) {
     if (!s || !s.ev || s.ev.length < 10) return null;
     const names = new Map((s.casts || []).map(c => [c.id, c.name]));
     const idle = new Array(BUCKETS).fill(0);
-    for (const g of idleGaps(s.ev, null, id => names.get(id), durMs, 2000))
+    for (const g of idleGaps(s === me ? s.ev : cutEv(s.ev, me.life), null, id => names.get(id), durMs, 2000))
       for (let i = 0; i < BUCKETS; i++) idle[i] += Math.max(0, Math.min(g.to, (i + 1) * bMs) - Math.max(g.from, i * bMs));
-    return idle.map(v => 1 - v / bMs);
+    // Stykker hvor en raider selv lå død, siger intet om mekanikker: de tæller ikke med
+    const gone = new Array(BUCKETS).fill(0);
+    if (s !== me) for (const [a, b] of (s.life && s.life.spans) || []) for (let i = 0; i < BUCKETS; i++) { const x = aliveAt(a, me.life) ?? 0, y = aliveAt(b, me.life) ?? durMs; gone[i] += Math.max(0, Math.min(y, (i + 1) * bMs) - Math.max(x, i * bMs)); }
+    return idle.map((v, i) => (gone[i] > bMs * 0.3 ? null : 1 - v / bMs));
   };
+  const seen = xs => { const ok = xs.filter(v => v != null); return ok.length ? mean(ok) : 1; };
   const raidBusyAll = raid.map(busyOf).filter(Boolean);
   // Hver spiller mod sig selv: 100% = så travlt som de plejer i den kamp
-  const raidRel = raidBusyAll.length >= 4 ? Array.from({ length: BUCKETS }, (_, i) => mean(raidBusyAll.map(b => b[i] / (mean(b) || 1)))) : null;
+  const raidRel = raidBusyAll.length >= 4 ? Array.from({ length: BUCKETS }, (_, i) => seen(raidBusyAll.map(b => (b[i] == null ? null : b[i] / (seen(b) || 1))))) : null;
   const myBusy = busyOf(me);
   let mechanic = '';
   if (raidRel) {
@@ -543,7 +563,7 @@ function curveCard(me, tops, unit, who, raid = []) {
   for (const r of reasons) lines.push(`<b>${esc(r.ab.name)}</b>: ` + (r.my < 0.05 ? "you didn't cast it there at all" : `you cast it ${relPct(r.my, r.them)} less than them there`) + (r.myStart != null && r.myStart - r.my > 0.5 ? ` (and ${relPct(r.my, r.myStart)} less than you did at the start)` : '') + ` – about <span class="gain">+${fmt(r.value)} ${unit}</span> in that part.`);
 
   // Striber under grafen: hvor meget af tiden der blev castet, dig og resten af raidet
-  const raidAbs = raidBusyAll.length >= 4 ? Array.from({ length: BUCKETS }, (_, i) => mean(raidBusyAll.map(b => b[i]))) : null;
+  const raidAbs = raidBusyAll.length >= 4 ? Array.from({ length: BUCKETS }, (_, i) => seen(raidBusyAll.map(b => b[i]))) : null;
   const strip = (label, vals, cls) => `<div class="act-row"><span class="small muted">${label}</span>${vals.map((v, i) => `<i class="${cls(i, v)}" style="--a:${Math.max(0.12, v).toFixed(2)}" title="${at(i)}–${at(i + 1)}: busy ${pctTxt(v)} of the time"></i>`).join('')}</div>`;
   const strips = raidAbs || myBusy ? `<div class="act">${raidAbs ? strip('Rest of raid', raidAbs, i => (i > 0 && raidRel[i] < 0.85 ? 'dip' : '')) : ''}${myBusy ? strip('You', myBusy, (i, v) => (v < 0.75 ? 'dip' : '')) : ''}
     <p class="small muted" style="margin:4px 0 0">Brighter = more time casting (channels and global cooldowns count). Red in “Rest of raid” = most people stopped too, so likely a mechanic; red only in “You” = mostly on you.</p></div>` : '';

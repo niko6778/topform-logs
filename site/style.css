@@ -511,3 +511,47 @@ nav.tabs a.on { background: var(--info-bg); box-shadow: inset 0 -2px 0 var(--acc
 /* Links til de andre Topform-sider, adskilt fra sidens egne faner */
 .tab-link.first { position: relative; margin-left: 11px; }
 .tab-link.first::before { content: ''; position: absolute; left: -7px; top: 5px; bottom: 5px; width: 1px; background: var(--line-2); }
+
+/* ---------- Spiller-siden: faner, død, fix first, forskelle, pauser, cooldowns ---------- */
+.ptabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; position: sticky; top: 58px; z-index: 5; padding: 8px; background: linear-gradient(var(--card), var(--card)), var(--bg); border: 1px solid var(--line); border-radius: var(--radius); }
+.ptabs button { font: inherit; font-weight: 600; color: var(--muted); background: none; border: 1px solid transparent; border-radius: 7px; padding: 7px 14px; cursor: pointer; }
+.ptabs button:hover { color: var(--text); background: var(--card-2); }
+.ptabs button.on { color: var(--text); background: var(--card-2); border-color: var(--accent); }
+[data-psec][hidden] { display: none; }
+.dead-card { border-color: var(--bad); background: linear-gradient(var(--bad-bg), var(--bad-bg)), var(--card); }
+.fix { list-style: none; margin: 8px 0 0; padding: 0; }
+.fix li { display: grid; grid-template-columns: 28px 1fr auto auto; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+.fix li:first-child { border-top: 0; }
+.fix p { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
+.fix .nr { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--card-2); border: 1px solid var(--accent); font-weight: 700; font-size: 13px; }
+.gap-row { border-top: 1px solid var(--line); }
+.gap-row:first-child { border-top: 0; }
+.gap-row summary { display: grid; grid-template-columns: minmax(120px, 210px) 1fr 70px; gap: 12px; align-items: center; padding: 8px 0; cursor: pointer; list-style: none; }
+.gap-row summary::-webkit-details-marker { display: none; }
+.gap-row summary:hover .gap-name { text-decoration: underline; }
+.gap-row p { margin: 0 0 10px; }
+.gap-row .num { text-align: right; }
+.gap-bar { position: relative; height: 14px; background: linear-gradient(90deg, transparent calc(50% - .5px), var(--line-2) calc(50% - .5px), var(--line-2) calc(50% + .5px), transparent calc(50% + .5px)); }
+.gap-bar i { position: absolute; top: 0; bottom: 0; min-width: 2px; border-radius: 3px; }
+.gap-bar .they { right: 50%; background: var(--bad); }
+.gap-bar .you { left: 50%; background: var(--ok); }
+.pause-lane { position: relative; height: 30px; border-radius: 6px; overflow: hidden; background: var(--ok); }
+.pause-lane i { position: absolute; top: 0; bottom: 0; }
+.pause-lane .you, .key.you { background: var(--bad); }
+.pause-lane .raid, .pause-lane .group, .key.raid { background: #7d8794; }
+.pause-lane .dead, .key.dead { background: #14181f; }
+.key { display: inline-block; width: 11px; height: 11px; border-radius: 3px; vertical-align: -1px; margin-left: 8px; }
+.key:first-child { margin-left: 0; }
+.tl-dead { position: absolute; top: 0; bottom: 0; background: #14181f; border-radius: 2px; overflow: hidden; font-size: 11px; line-height: 1.4; padding-left: 4px; }
+.cd-wide { min-width: 170px; width: 34%; }
+.cd-lane { position: relative; height: 22px; background: linear-gradient(var(--line), var(--line)) 0 50% / 100% 1px no-repeat; }
+.cd-lane i { position: absolute; width: 7px; height: 7px; margin-left: -3px; border-radius: 50%; }
+.cd-lane .m { top: 1px; background: var(--accent); }
+.cd-lane .t { bottom: 1px; background: var(--muted); opacity: .6; }
+@media (max-width: 640px) {
+  .ptabs { position: static; }
+  .fix li { grid-template-columns: 28px 1fr auto; }
+  .fix li .btn { grid-column: 2; justify-self: start; }
+  .gap-row summary { grid-template-columns: 1fr 70px; }
+  .gap-bar { grid-row: 2; grid-column: 1 / -1; }
+}

@@ -62,6 +62,26 @@ function talentSplit(t) {
   return n.length === 3 && n.every(v => Number.isFinite(v) && v >= 0 && v <= 61) && n.some(v => v > 0) ? n : null;
 }
 
+// Bossernes auto-slag på en tank, talt op efter hvordan de landede. Et blokeret hit står som "Blocked Hit" e.l.
+function swingsOf(taken) {
+  const o = { n: 0, hit: 0, crit: 0, crush: 0, block: 0, dodge: 0, parry: 0, miss: 0 };
+  for (const e of (taken && taken.entries) || []) {
+    if (e.guid !== 1 && !/^melee$/i.test(e.name || '')) continue;
+    for (const d of [...(e.hitdetails || []), ...(e.missdetails || [])]) {
+      const t = String(d.type || ''), c = d.count || 0;
+      const k = /crush/i.test(t) ? 'crush' : /block/i.test(t) ? 'block' : /dodge/i.test(t) ? 'dodge' : /parr/i.test(t) ? 'parry' : /crit/i.test(t) ? 'crit' : /miss/i.test(t) ? 'miss' : /hit|glanc|absorb/i.test(t) ? 'hit' : null;
+      if (k) { o[k] += c; o.n += c; }
+    }
+  }
+  return o.n ? o : null;
+}
+// Skade pr. fjende: [[navn, skade]], størst først
+function targetsOf(table) {
+  const m = new Map();
+  for (const e of (table && table.entries) || []) if (e.total > 0) m.set(e.name, (m.get(e.name) || 0) + e.total);
+  return [...m].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([n, v]) => [n, Math.round(v)]);
+}
+
 // Samlet billede af én spillers fight.
 // pf: { main, casts, buffs (targetID = buffs PÅ spilleren), taken?, allEntry (fra den fælles tabel: activeTime + gear), deaths (antal), events? }
 function summarize(pf, fight) {
@@ -98,6 +118,9 @@ function summarize(pf, fight) {
     gear: gearInfo(all.gear || []),
     tal: talentSplit(all.talents || pf.talents),
   };
+  // Tanks: hvordan bossernes slag landede (hits, crits, crushing, block, dodge, parry, miss)
+  if (pf.taken) { const w = swingsOf(pf.taken); if (w) s.swings = w; }
+  if (pf.tgt) s.tgt = targetsOf(pf.tgt);
   if (pf.events) s.ev = pf.events.filter(e => e.type === 'cast').map(e => [e.timestamp - fight.startTime, e.abilityGameID]);
   return s;
 }
@@ -183,7 +206,7 @@ function compareAuras(me, tops) {
 }
 
 // Navne der lugter af consumables (flasks, elixirs, mad, potions, runer, olier m.m.)
-const CONSUME_RE = /flask|elixir|potion|well fed|juju|firewater|zanza|mojo|\brum\b|scroll of|oil\b|sharpening|weightstone|\brune\b|healthstone|nourished|draught|greater arcane|mageblood|of the giants|mongoose|titans|supreme power|shadow power|frost power|fire power|stoneshield|stout|dumpling|steak|feast|sapper|dynamite/i;
+const CONSUME_RE = /flask|elixir|potion|well fed|juju|firewater|zanza|mojo|\brum\b|scroll of|oil\b|sharpening|weightstone|\brune\b|healthstone|nourished|draught|greater arcane|mageblood|of the giants|mongoose|titans|supreme power|shadow power|frost power|fire power|stoneshield|stout|dumpling|steak|feast|sapper|dynamite|^greater (strength|agility|armor|intellect)$/i;
 const POTION_RE = /potion|\brune\b|healthstone|draught|sapper|dynamite/i;
 function isConsume(name) { return CONSUME_RE.test(name || ''); }
 
@@ -323,7 +346,8 @@ function coach(me, tops, opt = {}) {
   const half = Math.ceil(tops.length / 2);
   const mineCasts = castTimes(me.ev);
   const topCasts = tops.map(t => castTimes(t.ev));
-  const castCount = (t, id) => { const c = t.casts.find(x => x.id === id); return c ? c.count : 0; };
+  // Lå du død en del af kampen, tælles kun det, de andre nåede på den tid, du var i live
+  const castCount = (t, id) => { if (me.life && t !== me && t.ev && t.ev.length) return t.ev.filter(([ms, x]) => x === id && ms <= me.dur * 1000).length; const c = t.casts.find(x => x.id === id); return c ? c.count : 0; };
 
   for (const r of rows) {
     const dmg = r.myPerSec > 0 || r.topPerSec > 0;
@@ -374,8 +398,13 @@ function coach(me, tops, opt = {}) {
     }
   }
 
-  // 6. Cooldowns: få casts pr. fight. Hvor mange og hvornår første gang?
-  const ids = new Set([...me.casts.map(c => c.id), ...tops.flatMap(t => t.casts.map(c => c.id))]);
+  // 6. Cooldowns: få casts pr. fight. Hvor mange og hvornår første gang? (opt.cds kommer fra cooldownRows i insight.js)
+  if (opt.cds) for (const r of opt.cds) {
+    if (!['none', 'fewer', 'late'].includes(r.status) || out.some(o => o.kind === 'missing' && o.title === `Start using ${r.name}`)) continue;
+    out.push({ kind: 'cooldown', icon: r.icon, title: r.status === 'none' ? `Use ${r.name}` : r.status === 'late' ? `Use ${r.name} earlier` : `Use ${r.name} more often`,
+      text: `They used it ${r.inMyLife.toFixed(1)}× ${me.life ? 'in the time you were alive' : 'per fight'}, first at ${mmss(r.first)}. You: ${r.mine.length}×${r.mine.length ? `, first at ${mmss(r.mine[0])}` : ''}.`, value: null });
+  }
+  const ids = opt.cds ? new Set() : new Set([...me.casts.map(c => c.id), ...tops.flatMap(t => t.casts.map(c => c.id))]);
   const cds = [];
   for (const id of ids) {
     const theirs = tops.map(t => castCount(t, id));
@@ -410,6 +439,7 @@ function coach(me, tops, opt = {}) {
   // 8. Buffs du selv skal holde oppe (ikke consumables)
   for (const a of compareAuras(me, tops)) {
     if (a.consume || a.haveCount < Math.max(2, tops.length * 0.6) || a.top < 0.5 || a.top - a.mine < 0.2) continue;
+    if (opt.raidBuffs && opt.raidBuffs.test(a.name)) continue; // kommer fra andre i raidet – vises som "ikke din skyld"
     out.push({ kind: 'uptime', icon: a.icon, title: `Keep ${a.name} up`, text: `Up ${(a.mine * 100).toFixed(0)}% of the fight for you, ${(a.top * 100).toFixed(0)}% for them.` + (a.mine ? '' : ' You never had it.'), value: null });
   }
   // 9. Consumables (buffs) de fleste har
@@ -418,8 +448,13 @@ function coach(me, tops, opt = {}) {
     out.push({ kind: 'consume', icon: a.icon, title: `Bring ${a.name}`, text: `${a.haveCount} of ${a.of} had it, on average ${(a.top * 100).toFixed(0)}% of the fight. You: ${(a.mine * 100).toFixed(0)}%.`, value: null });
   }
 
-  // 10. Stilstand: pauser uden casts
-  if (me.ev && me.ev.length && tops.some(t => t.ev && t.ev.length)) {
+  // 10. Stilstand: pauser uden casts. Med opt.pauses er mekanikker (hvor de andre også stod stille) trukket fra
+  if (opt.pauses) {
+    const p = opt.pauses, mine = p.gaps.filter(g => g.why === 'you').sort((a, b) => b.len - a.len).slice(0, 3);
+    if (p.extra / me.dur > 0.02) out.push({ kind: 'downtime', icon: '', title: 'Less time without casting',
+      text: `${p.own.toFixed(0)} s of your pauses were only you (them: ${p.theirs.toFixed(0)} s in a fight this long). Pauses most of your raid or most of them also had are not counted. Longest: ${mine.map(g => `${(g.len / 1000).toFixed(1)} s at ${mmss(g.from)}`).join(', ')}.`,
+      value: p.cost > 0 ? p.cost : null });
+  } else if (me.ev && me.ev.length && tops.some(t => t.ev && t.ev.length)) {
     const gapMs = s => { const names = new Map((s.casts || []).map(c => [c.id, c.name])); return idleGaps(s.ev || [], null, id => names.get(id), s.dur * 1000, 2500).reduce((a, g) => a + g.len, 0); };
     const mine = gapMs(me) / me.dur / 10; // procent
     const theirs = mean(tops.filter(t => t.ev && t.ev.length).map(t => gapMs(t) / t.dur / 10));
@@ -508,4 +543,4 @@ function matchRoster(entries, chars) {
 }
 
 // GitHub-jobbet (tools/fetch.mjs) bruger de samme udregninger
-if (typeof module !== 'undefined') module.exports = { summarize, gearInfo, tableAbilities, matchRoster, looseName, talentSplit, fixSpec };
+if (typeof module !== 'undefined') module.exports = { summarize, gearInfo, tableAbilities, matchRoster, looseName, talentSplit, fixSpec, swingsOf, targetsOf };

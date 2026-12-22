@@ -6,10 +6,18 @@ const norm = s => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '
 const when = t => new Date(t).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
 const link = o => esc('#' + new URLSearchParams(o));
 const unitOf = k => (k.role === 'healers' ? 'HPS' : 'DPS');
+// Loggene skriver nogle gange rank i navnet ("Vanish (Rank 2)"), andre gange ikke. Uden rank tælles det som én og samme spell.
+const RANK_RE = /\s*\(Rank \d+\)$/i;
+function dropRanks(j) {
+  const fix = s => { for (const k of ['abil', 'casts', 'auras', 'debuffs']) for (const a of (s && s[k]) || []) if (a.name && RANK_RE.test(a.name)) a.name = a.name.replace(RANK_RE, ''); };
+  if (j && j.players) for (const p of Object.values(j.players)) fix(p.s);
+  if (j && j.tops) j.tops.forEach(fix);
+  return j;
+}
 const cache = new Map();
 const getJson = f => {
   if (!cache.has(f)) {
-    const p = fetch(`data/${f}?t=${IDX.updated || Date.now()}`).then(r => (r.ok ? r.json() : null));
+    const p = fetch(`data/${f}?t=${IDX.updated || Date.now()}`).then(r => (r.ok ? r.json() : null)).then(j => (/^(fights|tops|peers)\//.test(f) ? dropRanks(j) : j));
     p.catch(() => cache.delete(f));
     cache.set(f, p);
   }
@@ -196,14 +204,15 @@ async function fillTips(p, my) {
     const d = { ...raw, ...fixSpec(raw) }; // bear-tank der står som Feral
     const [pe, w] = await Promise.all([getJson(`peers/${topKey(k.f, d)}-b${band(k)}.json`).catch(() => null), getJson(`tops/${topKey(k.f, d)}.json`).catch(() => null)]);
     const pick = [pe, w].find(f => f && f.v === 2 && f.tops && f.tops.length);
-    const me = unpack(d.s);
-    return { k, d, me, raid: Object.entries(data.players).filter(([n]) => n !== p.name).map(([, x]) => x.s), tops: pick ? pick.tops.map(unpack) : [] };
+    const me = unpack(d.s, { died: diedIn(data, p.name), cls: d.cls });
+    return { k, d, me, raid: raidMates(data, p.name), tops: pick ? dropDead(pick.tops.map(x => unpack(x, { cls: d.cls }))) : [] };
   }));
   if (my !== seq) return;
-  const got = res.filter(Boolean), compared = got.filter(r => r.tops.length);
+  // Kills hvor man lå død det meste af tiden, siger intet om rotationen
+  const got = res.filter(Boolean), compared = got.filter(r => r.tops.length && !tooShort(r.me)), skipped = got.filter(r => tooShort(r.me));
   if (!got.length) { box.innerHTML = ''; return; }
   const tips = new Map();
-  for (const r of compared) for (const a of coach(r.me, r.tops, { unit: unitOf(r.k), role: r.d.role, raid: r.raid })) {
+  for (const r of compared) for (const a of coach(r.me, r.tops, { unit: unitOf(r.k), role: r.d.role, raid: r.raid, raidBuffs: RAID_BUFF_RE, cds: cooldownRows(r.me, r.tops, got.filter(x => x !== r).map(x => x.me)), pauses: sharedPauses(r.me, r.tops, r.raid, r.d.role === 'healers') })) {
     const t = tips.get(a.title) || tips.set(a.title, { ...a, n: 0, value: 0, fights: [] }).get(a.title);
     t.n++; t.value += a.value || 0; t.fights.push(r.k);
   }
@@ -214,6 +223,7 @@ async function fillTips(p, my) {
   const act = got.map(r => r.me.activePct).filter(x => x != null);
   box.innerHTML = `<div class="card"><h3>How to get better</h3>${how("est", "Tips that come back in several of your latest fights. Worked out from the log, so check they fit your job in the raid.")}
     ${compared.length ? `<p class="small muted" style="margin:2px 0 8px">Things that come up again and again in your last ${compared.length} compared kill${compared.length === 1 ? '' : 's'}, against players at your level (or the world top when those are not fetched yet).</p>` : ''}
+    ${skipped.length ? `<p class="small"><span class="pill warn">not counted</span> ${skipped.map(r => esc(r.k.f.name)).join(', ')} – you were dead most of the fight.</p>` : ''}
     ${list.length ? `<ol class="coach">${list.map(t => `<li class="k-${t.kind}">${t.icon ? abilityIcon(t) : '<span class="ab-icon k-dot"></span>'}<div><b>${esc(t.title)}</b>
       <p>In ${t.n} of ${compared.length} fights (${[...new Set(t.fights.map(k => k.f.name))].slice(0, 3).map(esc).join(', ')}). Example: ${esc(tips.get(t.title).text)}</p></div>
       ${t.value > 0 ? `<span class="gain">+${fmt(t.value / t.n)} ${unitOf(t.fights[0])}</span>` : '<span></span>'}</li>`).join('')}</ol>`
@@ -242,16 +252,23 @@ function viewRaid(rep) {
 const topKey = (f, p) => `${f.enc}-${f.size || 0}-${f.diff || 0}-${p.cls}-${p.spec}-${p.role === 'healers' ? 'hps' : 'dps'}`.replace(/[^\w-]/g, '');
 // Miss % regnes om her, så data hentet før rettelsen 11/12 også bliver rigtige
 const fixMiss = a => ({ ...a, missPct: a.misses ? a.misses / Math.max(a.uses || 0, a.hits + a.misses, 1) : 0 });
-const unpack = raw => {
+// opt: { died: [sekunder], cls } – tiden som død klippes ud (insight.js), så den ikke tæller som dårlig rotation
+const unpack = (raw, opt = {}) => {
   const s = mergeRanks({ ...raw, abil: (raw.abil || []).map(fixMiss) }); // én række pr. spell, uanset rank
   // Navne til tidslinjen: fra spellerne og casts i samme fight
   const names = new Map(Object.entries(s.names || {}).map(([id, [name, icon]]) => [+id, { name, icon }]));
   for (const a of [...(s.casts || []), ...(s.abil || [])]) if (a.id != null && !names.has(a.id)) names.set(a.id, { name: a.name.replace(/ \(.*\)$/, ''), icon: a.icon });
   const gear = s.gear && s.gear.items ? s.gear : { items: [], ilvl: s.gear && s.gear.ilvl, missingEnchant: (s.gear && s.gear.missingEnchant) || [], trinkets: [] };
-  return { ...s, gear, events: (s.ev || []).map(([timestamp, abilityGameID]) => ({ timestamp, abilityGameID })), abilityById: names };
+  return { ...aliveView(s, lifeOf(s, opt)), gear, events: (s.ev || []).map(([timestamp, abilityGameID]) => ({ timestamp, abilityGameID })), abilityById: names };
 };
+// Hvornår døde en spiller i kampen? Fra raidets dødsliste (undefined = ukendt, så gættes der ud fra casts)
+const diedIn = (data, name) => { const p = data.players[name]; return data.raid && data.raid.deaths ? data.raid.deaths.filter(x => x.n === name).map(x => x.t) : p && p.s.died; };
+// Resten af raidet i samme kamp, med hvem der lå døde hvornår
+const raidMates = (data, name) => Object.entries(data.players).filter(([n]) => n !== name).map(([n, x]) => ({ ...x.s, role: x.role, evFull: x.s.ev || [], life: lifeOf(x.s, { died: diedIn(data, n), cls: x.cls }) }));
 const band = k => Math.min(9, Math.floor(((k && k.p) || 0) / 10)); // samme som i tools/fetch.mjs
 
+let hitP = null;
+const getHit = () => (hitP = hitP || fetch('hit.json').then(r => (r.ok ? r.json() : null)).catch(() => null));
 async function viewBoss(p, rep, f, group) {
   const data = await getJson(`fights/${rep.code}-${f.id}.json`);
   const raw = data && data.players[p.name];
@@ -260,11 +277,18 @@ async function viewBoss(p, rep, f, group) {
   const mine = p.kills.filter(k => k.rep === rep).reverse();
   const k = mine.find(x => x.f === f);
   const [w, pe] = await Promise.all([getJson(`tops/${topKey(f, d)}.json`), getJson(`peers/${topKey(f, d)}-b${band(k)}.json`)]);
-  const others = file => ((file && file.v === 2 && file.tops) || []).filter(x => !(x.code === rep.code && x.actor.name === p.name)).map(unpack);
+  const dropped = {};
+  const others = (file, g) => {
+    const all = ((file && file.v === 2 && file.tops) || []).filter(x => !(x.code === rep.code && x.actor.name === p.name)).map(x => unpack(x, { cls: d.cls })), ok = dropDead(all);
+    dropped[g] = all.length - ok.length; return ok;
+  };
+  // Dine andre kills samme aften: bruges til at se, om crits og misses var held
+  const night = (await Promise.all(rep.kills.filter(x => x.id !== f.id).map(x => getJson(`fights/${rep.code}-${x.id}.json`).catch(() => null))))
+    .map(x => x && x.players[p.name]).filter(x => x && x.spec === raw.spec).map(x => mergeRanks({ ...x.s, abil: (x.s.abil || []).map(fixMiss) }));
+  if (!HIT) HIT = await getHit();
   return viewPlayer({ code: rep.code, host: rep.host, kills: mine.map(x => x.f) }, {
-    actor: { id: d.id, name: p.name }, det: { icon: d.icon }, spec: d.spec, cls: d.cls, role: d.role, me: unpack(d.s),
-    groups: { peers: others(pe), world: others(w) }, group,
-    raid: Object.entries(data.players).filter(([n]) => n !== p.name).map(([, x]) => x.s),
+    actor: { id: d.id, name: p.name }, det: { icon: d.icon }, spec: d.spec, cls: d.cls, role: d.role, me: unpack(d.s, { died: diedIn(data, p.name), cls: d.cls }), night, dropped,
+    groups: { peers: others(pe, 'peers'), world: others(w, 'world') }, group, raid: raidMates(data, p.name),
     parse: k, fight: { ...f, startTime: 0, endTime: f.endTime - f.startTime } });
 }
 
@@ -311,6 +335,8 @@ document.addEventListener('click', e => {
   const g = e.target.closest('[data-group]');
   if (g && !g.disabled) { e.preventDefault(); const h = new URLSearchParams(location.hash.slice(1)); h.set('c', g.dataset.group); location.hash = h; return; }
   const z = e.target.closest('[data-tlzoom]');
+  const pt = e.target.closest('[data-ptab]');
+  if (pt) { e.preventDefault(); showPtab(pt.dataset.ptab, true); return; }
   if (z && TL) { TL.zoom = +z.dataset.tlzoom; $('timeline').innerHTML = timelineInner(); return; }
   if (e.target.closest('[data-act="rlSignIn"]')) { e.preventDefault(); rlSignIn(); return; }
   if (e.target.closest('[data-act="rlSignOut"]')) { e.preventDefault(); firebase.auth().signOut(); return; }
