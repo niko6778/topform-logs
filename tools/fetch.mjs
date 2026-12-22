@@ -553,11 +553,11 @@ async function updateGuides() {
   await attempt('guide list', loadGuideIndex);
   guideScope();
   if (!index.zones || !index.specs) return;
-  // Bosser fra jeres seneste raids først, så resten
-  const ours = new Set(index.reports.flatMap(r => r.kills.map(k => k.enc)));
+  // Bosser fra jeres seneste raids først, så resten. Tallet er datoen for jeres nyeste kill på bossen (0 = aldrig)
+  const ours = new Map(); for (const r of index.reports) for (const k of r.kills) ours.set(k.enc, Math.max(ours.get(k.enc) || 0, r.start));
   const jobs = [];
   for (const z of index.zones) for (const e of z.encounters) for (const p of index.specs)
-    jobs.push([{ enc: e.id, size: z.size, diff: z.diff, name: e.name }, p, ours.has(e.id)]);
+    jobs.push([{ enc: e.id, size: z.size, diff: z.diff, name: e.name }, p, ours.get(e.id) || 0]);
   const age = j => (read(`tops/${topKey(j[0], j[1])}.json`, null) || { at: 0 }).at;
   const todo = jobs.filter(j => Date.now() - age(j) > GUIDE_MS).sort((a, b) => (b[2] - a[2]) || (age(a) - age(b)));
   status.queue.guides = todo.length; status.queue.guidesTotal = jobs.length;
@@ -592,6 +592,7 @@ async function updatePeers(fight, p, k, me) {
 }
 
 // ---------- Kør ----------
+// FAST REGEL (ønsket af Topform 22/12-2026): de seneste logs hentes altid først, i alle trin. Nye trin skal følge samme orden.
 if (!WCL_ID || !WCL_SECRET) {
   console.log('No API key yet. Add the GitHub secrets WCL_ID and WCL_SECRET, then run this again.');
   console.log(`Logs found: ${(await findLogs()).size}`);
@@ -603,35 +604,37 @@ if (!WCL_ID || !WCL_SECRET) {
     const logs = await findLogs();
     await attempt('looking for more logs', () => discover(logs));
     console.log(`Logs: ${logs.size}`);
-    for (const [code, host] of logs) await attempt('report ' + code, () => updateReport(host, code));
+    // Helt nye logs først (dem kender vi ikke datoen på endnu), derefter efter dato
+    const startOf = new Map(index.reports.map(r => [r.code, r.start])), when = code => startOf.get(code) ?? Infinity;
+    const byDate = [...logs].sort((a, b) => (when(a[0]) === when(b[0]) ? 0 : when(b[0]) > when(a[0]) ? 1 : -1));
+    for (const [code, host] of byDate) await attempt('report ' + code, () => updateReport(host, code));
     save();
     // Nyeste raids først
     const recent = index.reports.filter(r => Date.now() - r.start < PARSE_MS);
     const fights = [];
-    for (const rep of index.reports) for (const fight of rep.kills) {
+    for (const rep of [...index.reports].sort((a, b) => b.start - a.start)) for (const fight of [...rep.kills].sort((a, b) => b.startTime - a.startTime)) {
       const res = await attempt(`${rep.code} ${fight.name}`, () => updateFight(rep, fight));
       save();
       if (res && recent.includes(rep)) fights.push([rep, fight, res]);
     }
     for (const [rep, fight] of fights) await attempt('extras ' + fight.name, () => backfillExtras(rep, fight));
     await updateDeep(fights);
-    const world = new Map(), peers = new Map();
+    // Én kø, nyeste raid først: "Your level" og "World top" for et raid hentes, før et ældre raid får noget
+    const world = new Map(), peers = new Map(), jobs = [];
     for (const [rep, fight, res] of fights) for (let [name, p] of Object.entries(res.players)) {
       if (!p.spec) continue;
       { const sp = fixSpec(p); p = { ...p, spec: sp.spec, role: sp.role }; } // ældre filer: bear-tanks som "Feral"
       const key = topKey(fight, p);
-      if (!world.has(key)) world.set(key, [fight, p]);
+      if (!world.has(key)) { world.set(key, [fight, p]); jobs.push({ rep: rep.start, kind: 1, file: `tops/${key}.json`, args: [fight, p], run: updateWorld }); }
       const k = rep.chars[name] && rep.chars[name].k[fight.id];
-      if (k && k.r) { const pk = key + '-b' + band(k); if (!peers.has(pk)) peers.set(pk, [fight, p, k, p.s]); }
+      if (k && k.r) { const pk = key + '-b' + band(k); if (!peers.has(pk)) { peers.set(pk, [fight, p, k, p.s]); jobs.push({ rep: rep.start, kind: 0, file: `peers/${pk}.json`, args: [fight, p, k, p.s], run: updatePeers }); } }
     }
-    const age = f => (read(f, null) || { at: 0 }).at;
+    jobs.sort((a, b) => b.rep - a.rep || a.kind - b.kind);
     const fresh = (f, ms) => { const x = read(f, null); return x && x.v === 2 && x.done && Date.now() - x.at < ms; };
     status.queue = { ...status.queue, world: [...world.keys()].filter(k => !fresh(`tops/${k}.json`, WORLD_MS)).length, peers: [...peers.keys()].filter(k => !fresh(`peers/${k}.json`, PEER_MS)).length };
     console.log(`Waiting: world top ${status.queue.world}, your level ${status.queue.peers}`);
-    // Nyeste raids først: fights er i den rækkefølge
-    await updatePulls([...[...peers].map(([k, a]) => [`peers/${k}.json`, a[0], a[1]]), ...[...world].map(([k, a]) => [`tops/${k}.json`, a[0], a[1]])]);
-    for (const [key, args] of [...world].sort((a, b) => age(`tops/${a[0]}.json`) - age(`tops/${b[0]}.json`))) await attempt('world ' + key, () => updateWorld(...args));
-    for (const [key, args] of [...peers].sort((a, b) => age(`peers/${a[0]}.json`) - age(`peers/${b[0]}.json`))) await attempt('peers ' + key, () => updatePeers(...args));
+    await updatePulls(jobs.map(j => [j.file, j.args[0], j.args[1]]));
+    for (const j of jobs) await attempt(j.file, () => j.run(...j.args));
     // De hurtigste guilds på hver boss (raid-strats) – efter spillernes egne sammenligninger
     const bossKeys = new Map(fights.filter(([rep]) => !rep.pug).map(([, fight]) => [raidKey(fight), fight]));
     for (const fight of bossKeys.values()) await attempt('fastest guilds on ' + fight.name, () => updateRaidTops(fight));
