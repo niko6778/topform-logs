@@ -8,10 +8,13 @@ const q = s => JSON.stringify(String(s));
 const VIEWS = { healing: 'Healing', 'damage-taken': 'DamageTaken', 'damage-done': 'DamageDone', summary: 'All', deaths: 'Deaths', buffs: 'Buffs', debuffs: 'Debuffs', casts: 'Casts', resources: 'Resources', 'resources-hp': 'DamageDone' };
 
 // Hent værktøjerne én gang pr. job og læg simulatorens filer ved siden af data, så siden kan bruge dem
-const BUILD = 'https://raw.githubusercontent.com/niko6778/topform-logs/sim-build/';
+const REPO = 'niko6778/topform-logs';
 const SIM_FILES = ['wowsim.wasm.gz', 'wasm_exec.js', 'simkit.js', 'kit-data.json', 'talents.json', 'LICENSE-parse-mirror', 'LICENSE-wowsims'];
 export async function loadKit(out) {
-  const get = async f => { const r = await fetch(BUILD + f, { signal: AbortSignal.timeout(120e3) }); if (!r.ok) throw new Error(`${f}: HTTP ${r.status}`); return Buffer.from(await r.arrayBuffer()); };
+  // Slå commit'et op først: filer på en gren kan være op til 5 minutter gamle
+  const sha = await fetch(`https://api.github.com/repos/${REPO}/commits/sim-build`, { headers: { Accept: 'application/vnd.github.sha', ...(process.env.GITHUB_TOKEN ? { Authorization: 'Bearer ' + process.env.GITHUB_TOKEN } : {}) } }).then(r => (r.ok ? r.text() : '')).catch(() => '');
+  const base = `https://raw.githubusercontent.com/${REPO}/${/^[0-9a-f]{40}$/.test(sha) ? sha : 'sim-build'}/`;
+  const get = async f => { const r = await fetch(base + f, { signal: AbortSignal.timeout(120e3) }); if (!r.ok) throw new Error(`${f}: HTTP ${r.status}`); return Buffer.from(await r.arrayBuffer()); };
   const dir = path.join(out, 'sim'), ver = path.join(dir, 'version.json');
   const now = (await get('version.json')).toString();
   let have = null; try { have = fs.readFileSync(ver, 'utf8'); } catch { /* første gang */ }
