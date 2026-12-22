@@ -407,9 +407,13 @@ const EXTRA_MS = 8 * 864e5; // kun de seneste raids: resten er sjældent noget, 
 async function backfillExtras(rep, fight) {
   if (Date.now() - rep.start > EXTRA_MS) return;
   const file = `fights/${rep.code}-${fight.id}.json`, cur = read(file, null);
-  if (!cur || !cur.done || cur.extra) return;
-  const n = await addExtras(Object.values(cur.players).filter(p => p.role !== 'healers' && !p.s.tgt).map(p => ({ code: rep.code, fight, id: p.id, tank: p.role === 'tanks', s: p.s })));
-  cur.extra = 1; write(file, cur);
+  if (!cur || !cur.done || cur.extra === 2 || (cur.extra && Object.values(cur.players).some(p => p.s.tgt))) return;
+  const list = Object.values(cur.players).filter(p => p.role !== 'healers' && !p.s.tgt);
+  const n = await addExtras(list.map(p => ({ code: rep.code, fight, id: p.id, tank: p.role === 'tanks', s: p.s })));
+  // Kom der ingenting (fejl hos WCL, eller loggen er gjort privat), prøves der igen, højst 3 gange
+  cur.extraTry = (cur.extraTry || 0) + 1;
+  if (n || !list.length || cur.extraTry >= 3) cur.extra = 2;
+  write(file, cur);
   if (n) console.log(`  damage per enemy on ${fight.name}: ${n} players`);
 }
 
@@ -449,6 +453,12 @@ async function loadOthers(chosen, p, old) {
       });
     }
   }
+  // Spillere fra før 22/12-2026 mangler skade pr. fjende (kampens start og slut skal bruges, så slå dem op samtidig)
+  const lack = p.role === 'healers' ? [] : out.filter(t => !t.tgt && t.actor && t.fight);
+  if (lack.length) await attempt('enemies for known players', async () => {
+    const d = await gql(`{ reportData { ${lack.map((t, i) => `r${i}: report(code:${q(t.code)}) { fights(fightIDs:[${t.fight.id}]) { id startTime endTime } }`).join('\n')} } }`, {}, lack.length + 1);
+    await addExtras(lack.map((t, i) => { const r = d.reportData['r' + i]; return r && r.fights && r.fights[0] ? { code: t.code, fight: r.fights[0], id: t.actor.id, tank: p.role === 'tanks', s: t } : null; }).filter(Boolean));
+  });
   return out.sort((a, b) => a.rk.rank - b.rk.rank);
 }
 async function updateWorld(fight, p, maxAge = WORLD_MS) {

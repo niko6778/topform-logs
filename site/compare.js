@@ -104,7 +104,7 @@ function viewPlayer(rep, A) {
     ['Consumables up (50%+ of fight)', consumesUp(me), consumesUp, { f: fmt1 }],
     ['Missing enchants', me.gear.missingEnchant.length, s => s.gear && s.gear.missingEnchant.length, { f: fmt1, higherIsBetter: false }],
     role === 'tanks' ? ['Damage taken / s', me.takenPerSec, s => s.takenPerSec, { higherIsBetter: false }] : null,
-    role === 'tanks' ? ['Crushing blows', me.crushPct, s => s.crushPct, { asPct: true, higherIsBetter: false }] : null,
+    role === 'tanks' ? ['Crushing blows (of hits that landed)', me.crushPct, s => s.crushPct, { asPct: true, higherIsBetter: false }] : null,
     ['Deaths', me.deaths, s => s.deaths, { f: fmt1, higherIsBetter: false }],
   ].filter(Boolean);
   const show = (v, o) => (o.asPct ? pct(v) : o.f ? o.f(v) : fmt(v));
