@@ -9,6 +9,7 @@ import { closestTalentPreset } from '../server/sim/request.ts';
 import { specs } from '../server/specs/index.ts';
 import { tankSimSpecs } from '../server/specs/tank-sim.ts';
 import { castLabel } from '../server/specs/types.ts';
+import { assumedClassBuffs, withAssumedBuffs } from "../server/analysis/longBuffs.ts";
 
 const PET_SUMMONS = new Set([883, 688, 712, 691, 697, 30146, 31687]);
 export const specFor = (cls: string, spec: string, tank: boolean) => (tank ? tankSimSpecs[cls] : specs.find(s => s.className === cls && s.specName === spec));
@@ -23,8 +24,9 @@ export function rawOf(p: any): any {
   for (let i = 0; i < 19; i++) gear.push(p.gear[i] ?? { id: 0 });
   const swings = (l: any[]) => l.reduce((s, a) => s + (a.landed || 0) + (a.misses || 0), 0);
   const wt = { windfury: swings(p.abil.filter((a: any) => a.name === 'Windfury Totem')), flametongue: swings(p.abil.filter((a: any) => a.id === 16368)), swings: swings(p.abil.filter((a: any) => a.id === 1)) };
-  const buffs = p.auras.map((a: any) => ({ id: a.id, name: spellName(a.id, a.name), icon: a.icon, uptimePct: a.uptime * 100, uses: a.uses || 0 }));
-  if (p.shamans) {
+  // Loggen viser sjældent de lange class-buffs (Mark, Fortitude, Kings …): de regnes for oppe, når nogen i raidet kan give dem
+  const buffs = withAssumedBuffs(p.auras.map((a: any) => ({ id: a.id, name: spellName(a.id, a.name), icon: a.icon, uptimePct: a.uptime * 100, uses: a.uses || 0 })), assumedClassBuffs(p.icons ?? [], `${p.cls}-${p.spec}`, !spec.caster));
+  if (p.shamans) { // totems giver heller ingen aura i loggen
     const add = (id: number, name: string) => { if (!buffs.some((b: any) => b.name === name)) buffs.push({ id, name, uptimePct: 100, uses: 0, assumed: true }); };
     if (!spec.caster) { add(25362, 'Strength of Earth'); if (!(wt.windfury && p.shamans === 1)) add(25360, 'Grace of Air'); }
     if (!/Warrior|Rogue/.test(p.cls)) add(10494, 'Mana Spring');
