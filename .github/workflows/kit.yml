@@ -1,0 +1,39 @@
+# Bygger simulatoren (WoWSims Forever som WebAssembly) og værktøjerne fra Parse Mirror til grenen "sim-build".
+# Kør den igen (Actions > Build simulator > Run workflow), når der er en ny udgave af spillet eller simulatoren.
+name: Build simulator
+on:
+  workflow_dispatch:
+  push:
+    branches: [lab]
+    paths: ['kit/**', '.github/workflows/kit.yml']
+permissions:
+  contents: write
+concurrency:
+  group: kit
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - uses: actions/cache@v4
+        with:
+          path: wasm-cache
+          key: wasm-${{ hashFiles('kit/versions.sh') }}
+      - run: bash kit/build.sh
+      - name: Publish to the sim-build branch
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          cd kit-out && git init -q -b sim-build && git add -A && git commit -qm "Simulator build"
+          git push -qf "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}" sim-build
