@@ -58,3 +58,4 @@ for (const s of ['Warrior-Fury-dps', 'Mage-Arcane-dps', 'Warrior-Protection-dps'
     fs.writeFileSync(`result/tops/${key}.json`, JSON.stringify(cur));
   } catch (e) { console.log(key, e.stack); }
 }
+// 2026-12-22T19:01:18Z

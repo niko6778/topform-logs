@@ -3,7 +3,7 @@ name: Lab
 on:
   push:
     branches: [lab]
-    paths: ['lab/**']
+    paths: ['lab/**', 'tools/**']
 permissions:
   contents: write
 concurrency:
