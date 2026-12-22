@@ -5,9 +5,9 @@ let token, points, waited = false;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function gql(query, variables) {
   if (!token) token = (await (await fetch('https://www.warcraftlogs.com/oauth/token', { method: 'POST', headers: { Authorization: 'Basic ' + Buffer.from(WCL_ID.trim() + ':' + WCL_SECRET.trim()).toString('base64'), 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'grant_type=client_credentials' })).json()).access_token;
-  for (let i = 0; i < 25; i++) {
+  for (let i = 0; i < 300; i++) {
     const r = await fetch(API, { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ query: query.replace(/\}\s*$/, ' rateLimitData { limitPerHour pointsSpentThisHour pointsResetIn } }'), variables }) });
-    if (r.status === 429) { console.log('429, waiting'); await sleep(60e3); continue; }
+    if (r.status === 429) { if (i % 20 === 0) console.log('429, waiting'); await sleep(15e3); continue; }
     const t = await r.text(), j = JSON.parse(t);
     if (j.errors) console.log('ERR', JSON.stringify(j.errors).slice(0, 400), query.slice(0, 300));
     const p = j.data && j.data.rateLimitData;
