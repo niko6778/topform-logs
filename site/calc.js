@@ -44,6 +44,7 @@ function tableAbilities(table) {
   const add = (e, petName) => {
     if (e.entries && !e.hitCount && !e.uses && e.entries.length) { e.entries.forEach(x => add(x, petName || e.name)); return; }
     const s = abilityStats(e);
+    if (e.entries && e.entries.length && !petName) s.subs = e.entries.slice(0, 12).map(x => x.name); // pets og totems: hvad de brugte (simulatoren kender dyret på det)
     if (petName) { s.name = `${s.name} (${petName})`; s.key = 'pet:' + s.id; } else s.key = String(s.id);
     list.push(s);
   };

@@ -73,19 +73,29 @@ function pausesOf(s, minGap = 2000) {
   for (const [a, b] of (s.life && s.life.spans) || []) gaps = gaps.flatMap(([x, y]) => (y <= a || x >= b ? [[x, y]] : [[x, Math.min(y, a)], [Math.max(x, b), y]].filter(([p, q]) => q > p)));
   return gaps.filter(([x, y]) => y - x >= minGap).map(([from, to]) => ({ from, to, len: to - from }));
 }
-// Samme sted i kampen: enten samme sekund (mekanik på ur) eller samme andel af kampen (faser følger boss-liv, som følger andelen)
+// Bossens liv (promille) i et stykke tid: fra sidste måling før til første måling efter. hp: [[s, promille, boss-nr]], navne i hpB
+function hpSpan(p, from, to) {
+  const hp = p.s.hp; if (!hp || hp.length < 8) return null;
+  let i = hp.findIndex(x => x[0] * 1000 > from); i = i < 0 ? hp.length - 1 : Math.max(0, i - 1);
+  const a = hp[i], b = hp.find(x => x[0] * 1000 >= to && x[2] === a[2]) || hp.filter(x => x[2] === a[2]).pop();
+  return { hi: Math.max(a[1], b[1]), lo: Math.min(a[1], b[1]), boss: (p.s.hpB || [])[a[2]] };
+}
+// Samme sted i kampen: enten samme sekund (mekanik på ur), ved samme boss-liv (faser), eller samme andel af kampen (faser følger boss-liv, som følger andelen)
 function gapHits(g, full, o, align) {
+  if (align === 'hp') return !!g.hp && o.gaps.some(x => x.hp && x.hp.boss === g.hp.boss && x.hp.lo <= g.hp.hi + 20 && x.hp.hi >= g.hp.lo - 20);
   if (align === 'time') return o.gaps.some(x => x.from <= g.to + 2000 && x.to >= g.from - 2000);
   return o.gaps.some(x => x.from / o.full <= g.to / full + 0.02 && x.to / o.full >= g.from / full - 0.02);
 }
 // me/tops: spillere (aliveView). raid: de andre i samme kamp. Svar: hver pause med hvem der også stod stille
 function sharedPauses(me, tops, raid = [], healer = false) {
-  const pack = s => ({ full: (s.fullDur || s.dur) * 1000, gaps: pausesOf(s), life: s.life, s });
+  const pack = s => { const p = { full: (s.fullDur || s.dur) * 1000, gaps: pausesOf(s), life: s.life, s }; for (const g of p.gaps) g.hp = hpSpan(p, g.from, g.to); return p; };
   const mine = pack(me), group = tops.filter(t => t.evFull && t.evFull.length > 10).map(pack);
   if (!me.evFull || me.evFull.length < 10 || group.length < 2) return null;
   const shareOf = (p, others, align) => { const all = p.gaps.reduce((a, g) => a + g.len, 0); return all ? p.gaps.filter(g => others.filter(o => gapHits(g, p.full, o, align)).length >= Math.ceil(others.length / 2)).reduce((a, g) => a + g.len, 0) / all : 0; };
   const fit = align => mean(group.map(p => shareOf(p, group.filter(o => o !== p), align)));
-  const align = group.length >= 3 && fit('part') > fit('time') ? 'part' : 'time';
+  // Boss-liv kræver, at du og mindst tre af de andre har det målt. Den måde, der får flest af de andres pauser til at passe sammen, vinder
+  const hpOk = me.hp && me.hp.length >= 8 && group.filter(p => p.s.hp && p.s.hp.length >= 8).length >= 3;
+  const align = ['time', ...(hpOk ? ['hp'] : group.length >= 3 ? ['part'] : [])].map(a => [a, group.length >= 3 ? fit(a) : 0]).sort((a, b) => b[1] - a[1])[0][0];
   // Jeres eget raid i samme kamp er på præcis samme ur – det sikreste tegn på en mekanik
   const mates = raid.filter(s => s.evFull && s.evFull.length > 10 && (healer || s.role !== 'healers')).map(pack);
   const gaps = mine.gaps.map(g => {

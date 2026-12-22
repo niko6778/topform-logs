@@ -182,14 +182,17 @@ function viewPlayer(rep, A) {
       ${A.dropped && A.dropped[group] ? `<p class="small muted" style="margin:8px 0 0">${A.dropped[group]} more left out because they were dead for a large part of their own kill.</p>` : ''}
       ${groups[other].length ? `<p class="small" style="margin:10px 0 0"><a href="#" data-group="${other}">Compare with ${label[other].toLowerCase()} instead →</a></p>` : ''}</div>`;
 
-  // Simulator: den har vi ikke selv, men Parse Mirror kan køre WoWSims på netop dette kill
-  const simCard = role === 'dps' ? `<div class="card"><h3>Simulate it</h3><p class="small" style="margin:4px 0 8px">What a new item, flask or raid buff is worth in ${unit} needs a simulator, and this site doesn't have one. Parse Mirror (made by the guild Nordens Paris) runs WoWSims on this exact kill in your browser.${me.life ? ' <b>You died here, and their simulation fights the whole kill</b>, so pick a kill you survived.' : ''}</p>
-    <a class="btn small" href="https://parse-mirror.onrender.com/?r=${encodeURIComponent(rep.code)}&f=${fight.id}&s=${actor.id}&tab=Sim" target="_blank" rel="noopener">Open this kill in Parse Mirror ↗</a></div>` : '';
+  const deepCtx = { me, tops, cls, spec, role, actor, fight, deep: A.deep, who: label[group].toLowerCase(), unit };
+  const simHtml = role === 'healers' ? '' : simCard({ code: rep.code, actor, cls, spec, role, me, tops, raid: A.raid || [], fight, deep: A.deep, group });
   const who = label[group].toLowerCase(), m2 = { ...me, cls, spec, role };
   return header + deathCard(me, unit) + ptabs([
-    ['overview', 'Overview', fixFirst(me, tops, advice, gearRows, cons, unit) + gapCard(me, tops, unit, who, luck) + contextCard(me, tops, who, fight.name) + (role === 'tanks' ? tankCard(me, tops) : '') + diffCard + curveCard(me, tops, unit, who, A.raid || [])],
+    ['overview', 'Overview', fixFirst(me, tops, advice, gearRows, cons, unit, roleFixes(deepCtx)) + gapCard(me, tops, unit, who, luck) + contextCard(me, tops, who, fight.name) + diffCard + curveCard(me, tops, unit, who, A.raid || [])],
     ['rotation', 'Rotation', coachCard + pauseCard(me, pauses, unit) + cooldownCard(me, tops, A.night) + abilTable + timelineCard(me, tops, fight)],
-    ['gear', 'Gear & consumables', gearCard(m2, tops, who) + consumeCard(me, tops, cons) + trinketTalentCard(m2, tops, unit, who) + aurasCard + castsCard + simCard],
+    ['healing', 'Healing', role === 'healers' ? healerTab(deepCtx) : ''],
+    ['tanking', 'Tanking', role === 'tanks' ? tankTab(deepCtx) : ''],
+    ['gear', 'Gear & consumables', gearCard(m2, tops, who) + consumeCard(me, tops, cons) + trinketTalentCard(m2, tops, unit, who) + aurasCard + castsCard],
+    ['talents', 'Talents', talentCard(deepCtx)],
+    ['sim', 'Simulator', simHtml],
     ['players', 'Players', whoCard],
   ]);
 }

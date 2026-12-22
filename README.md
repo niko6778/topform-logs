@@ -10,7 +10,14 @@ Secrets (Settings → Secrets and variables → Actions): `WCL_ID` and `WCL_SECR
 
 ## Credits
 
-The ideas behind the death handling, shared pauses, luck, cooldown timing and "where the difference comes from" are inspired by [Parse Mirror](https://github.com/nordens-paris/tools/tree/main/tools/parse-mirror) by Nordens Paris. The code here is our own. The hit numbers per item in `site/hit.json` are taken from its item data, under this licence:
+The ideas behind the death handling, shared pauses, luck, cooldown timing and "where the difference comes from" are inspired by [Parse Mirror](https://github.com/nordens-paris/tools/tree/main/tools/parse-mirror) by Nordens Paris. That code is our own. These parts use its code directly, under the licence below:
+
+- the simulator tab (`site/sim.js`), which runs [WoWSims Forever](https://github.com/wowsims/forever) (MIT, © wowsims contributors) as WebAssembly in the browser, set up by Parse Mirror's request builder and data
+- the healer score with its reference list, the overheal causes, the tank threat and effective health numbers, and reading talents from the log (`tools/deep.mjs`)
+
+The workflow *Build simulator* (`kit/`) downloads both projects at fixed versions, builds them and puts the files on the branch `sim-build`, with their licence files. `tools/fetch.mjs` copies them to the site. Change the versions in `kit/versions.sh` when the game or the simulator is updated.
+
+The hit numbers per item in `site/hit.json` are taken from its item data, under this licence:
 
 ```
 MIT License

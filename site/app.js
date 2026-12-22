@@ -264,7 +264,7 @@ const unpack = (raw, opt = {}) => {
 // Hvornår døde en spiller i kampen? Fra raidets dødsliste (undefined = ukendt, så gættes der ud fra casts)
 const diedIn = (data, name) => { const p = data.players[name]; return data.raid && data.raid.deaths ? data.raid.deaths.filter(x => x.n === name).map(x => x.t) : p && p.s.died; };
 // Resten af raidet i samme kamp, med hvem der lå døde hvornår
-const raidMates = (data, name) => Object.entries(data.players).filter(([n]) => n !== name).map(([n, x]) => ({ ...x.s, role: x.role, evFull: x.s.ev || [], life: lifeOf(x.s, { died: diedIn(data, n), cls: x.cls }) }));
+const raidMates = (data, name) => Object.entries(data.players).filter(([n]) => n !== name).map(([n, x]) => ({ ...x.s, role: x.role, cls: x.cls, spec: x.spec, evFull: x.s.ev || [], life: lifeOf(x.s, { died: diedIn(data, n), cls: x.cls }) }));
 const band = k => Math.min(9, Math.floor(((k && k.p) || 0) / 10)); // samme som i tools/fetch.mjs
 
 let hitP = null;
@@ -276,7 +276,7 @@ async function viewBoss(p, rep, f, group) {
   if (!d) return `<a class="btn small ghost" href="${link({ p: p.name })}">← ${esc(p.name)}</a><div class="card"><p class="empty">This fight is not analysed yet. It is usually ready within an hour or two.</p></div>`;
   const mine = p.kills.filter(k => k.rep === rep).reverse();
   const k = mine.find(x => x.f === f);
-  const [w, pe] = await Promise.all([getJson(`tops/${topKey(f, d)}.json`), getJson(`peers/${topKey(f, d)}-b${band(k)}.json`)]);
+  const [w, pe, deep] = await Promise.all([getJson(`tops/${topKey(f, d)}.json`), getJson(`peers/${topKey(f, d)}-b${band(k)}.json`), getJson(`deep/${rep.code}-${f.id}.json`).catch(() => null)]);
   const dropped = {};
   const others = (file, g) => {
     const all = ((file && file.v === 2 && file.tops) || []).filter(x => !(x.code === rep.code && x.actor.name === p.name)).map(x => unpack(x, { cls: d.cls })), ok = dropDead(all);
@@ -286,8 +286,12 @@ async function viewBoss(p, rep, f, group) {
   const night = (await Promise.all(rep.kills.filter(x => x.id !== f.id).map(x => getJson(`fights/${rep.code}-${x.id}.json`).catch(() => null))))
     .map(x => x && x.players[p.name]).filter(x => x && x.spec === raw.spec).map(x => mergeRanks({ ...x.s, abil: (x.s.abil || []).map(fixMiss) }));
   if (!HIT) HIT = await getHit();
+  // Fra deep/: præcise talenter og enchants, bossens liv og debuffs fra hele raidet
+  const me = unpack(d.s, { died: diedIn(data, p.name), cls: d.cls });
+  if (deep) { me.pull = deep.ci && deep.ci[p.name]; me.hp = deep.hp; me.hpB = deep.bosses; me.deb = deep.deb; }
+  if (!TALENTS) TALENTS = await fetch('data/sim/talents.json').then(r => (r.ok ? r.json() : {})).catch(() => ({}));
   return viewPlayer({ code: rep.code, host: rep.host, kills: mine.map(x => x.f) }, {
-    actor: { id: d.id, name: p.name }, det: { icon: d.icon }, spec: d.spec, cls: d.cls, role: d.role, me: unpack(d.s, { died: diedIn(data, p.name), cls: d.cls }), night, dropped,
+    actor: { id: d.id, name: p.name }, det: { icon: d.icon }, spec: d.spec, cls: d.cls, role: d.role, me, deep, night, dropped,
     groups: { peers: others(pe, 'peers'), world: others(w, 'world') }, group, raid: raidMates(data, p.name),
     parse: k, fight: { ...f, startTime: 0, endTime: f.endTime - f.startTime } });
 }

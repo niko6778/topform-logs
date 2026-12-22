@@ -12,8 +12,8 @@ function deathCard(me, unit) {
 }
 
 // De tre ting der betyder mest – på tværs af rotation, gear og consumables
-function fixFirst(me, tops, advice, gear, cons, unit) {
-  const out = [];
+function fixFirst(me, tops, advice, gear, cons, unit, extra = []) {
+  const out = [...extra];
   if (me.life && me.life.pct >= 0.05) out.push({ score: me.life.pct * 130, title: 'Stay alive', text: `You were dead ${pct(me.life.pct, 0)} of the fight. Nothing else here costs you as much per second.`, v: me.perSec - me.fullPerSec, tab: 'overview' });
   if (!tooShort(me)) for (const a of advice) if (a.value > me.perSec * 0.01) out.push({ score: Math.min(25, a.value / me.perSec * 100), title: a.title, text: a.text, v: a.value, tab: 'rotation', icon: a.icon });
     else if (['missing', 'cooldown'].includes(a.kind)) out.push({ score: 3, title: a.title, text: a.text, tab: 'rotation', icon: a.icon });
@@ -63,14 +63,15 @@ function pauseCard(me, p, unit) {
   if (!p) return '';
   const at = v => (v / p.full * 100).toFixed(2) + '%';
   const dead = ((me.life && me.life.spans) || []).map(([a, b]) => `<i class="dead" style="left:${at(a)};width:${at(b - a)}" title="Dead ${secs(a)}–${secs(b)}"></i>`).join('');
-  const tip = g => `${(g.len / 1000).toFixed(1)} s at ${secs(g.from)} – ${WHY[g.why]} (${g.still} of ${g.awake} in your raid, ${g.them} of ${p.n} compared)`;
+  const life = g => (g.hp ? ` (boss at ${Math.round(g.hp.hi / 10)}%)` : '');
+  const tip = g => `${(g.len / 1000).toFixed(1)} s at ${secs(g.from)}${life(g)} – ${WHY[g.why]} (${g.still} of ${g.awake} in your raid, ${g.them} of ${p.n} compared)`;
   const mine = p.gaps.filter(g => g.why === 'you').sort((a, b) => b.len - a.len).slice(0, 5);
-  return `<div class="card"><h3>Pauses: mechanic or you?</h3>${how('est', `A pause is 2 s or more without casting. It counts as a mechanic when at least half of your own raid also stood still at that moment, or at least half of the players you're compared with paused at the same ${p.align === 'time' ? 'time' : 'point of the fight'}. Healing and tanking have natural pauses.`)}
+  return `<div class="card"><h3>Pauses: mechanic or you?</h3>${how('est', `A pause is 2 s or more without casting. It counts as a mechanic when at least half of your own raid also stood still at that moment, or at least half of the players you're compared with paused at the same ${{ time: 'second', hp: 'boss health (within 2%)', part: 'point of the fight' }[p.align]}. We use whichever fits this boss best. Healing and tanking have natural pauses.`)}
     <div class="pauses"><div class="pause-lane">${p.gaps.map(g => `<i class="${g.why}" style="left:${at(g.from)};width:max(3px,${at(g.len)})" title="${esc(tip(g))}"></i>`).join('')}${dead}</div>
       <div class="row small muted"><span>0:00</span><span class="spacer"></span><span>${secs(p.full / 2)}</span><span class="spacer"></span><span>${secs(p.full)}</span></div></div>
     <p class="small" style="margin:6px 0"><span class="key you"></span> only you <span class="key raid"></span> mechanic / shared ${dead ? '<span class="key dead"></span> dead' : ''} <span class="muted">– green is time spent casting</span></p>
     <p style="margin:0"><b>${p.own.toFixed(0)} s</b> of your ${p.all.toFixed(0)} s of pauses were only you; for them it is about <b>${p.theirs.toFixed(0)} s</b> in a fight this long.${p.cost > 1 ? ` The extra ${p.extra.toFixed(0)} s cost roughly <span class="gain">${fmt(p.cost)} ${unit}</span>.` : p.extra < 2 ? ' <span class="ok-txt">Fine.</span>' : ''}</p>
-    ${mine.length ? `<p class="small muted" style="margin:6px 0 0">Longest that were only you: ${mine.map(g => `<b>${(g.len / 1000).toFixed(1)} s</b> at ${secs(g.from)}`).join(' · ')}</p>` : ''}</div>`;
+    ${mine.length ? `<p class="small muted" style="margin:6px 0 0">Longest that were only you: ${mine.map(g => `<b>${(g.len / 1000).toFixed(1)} s</b> at ${secs(g.from)}${life(g)}`).join(' · ')}</p>` : ''}</div>`;
 }
 
 // Cooldowns: prikker for hver brug, dig mod dem
@@ -108,7 +109,7 @@ function tankCard(me, tops) {
   const sw = s => (s.swings && s.swings.n >= 10 ? s.swings : null), mine = sw(me), them = tops.map(sw).filter(Boolean);
   const kinds = [['crush', 'Crushing blows', false], ['crit', 'Crits', false], ['hit', 'Normal hits', null], ['block', 'Blocked', true], ['parry', 'Parried', true], ['dodge', 'Dodged', true], ['miss', 'Missed', true]];
   if (!rows.length && !mine) return '';
-  return `<div class="card table-wrap"><h3>Tanking</h3>${how('exact', 'Tank parses only measure damage. This is the part that keeps you alive. Avoided hits depend on gear; crushing blows and mitigation uptime are mostly play. Effective health and threat are not in our data.')}
+  return `<div class="card table-wrap"><h3>Tanking</h3>${how('exact', 'Tank parses only measure damage. This is the part that keeps you alive. Avoided hits depend on gear; crushing blows and mitigation uptime are mostly play. Threat and effective health are in the cards above when they are collected.')}
     ${mine ? `<h4>How enemy melee swings landed</h4><p class="small muted" style="margin:2px 0 4px">Share of all ${mine.n} swings at you, adds included – also those you avoided.</p><table class="cmp"><thead><tr><th></th><th class="num">You</th>${them.length ? '<th class="num">Them</th>' : ''}</tr></thead><tbody>${kinds.map(([k, label, up]) => { const a = mine[k] / mine.n, b = them.length ? mean(them.map(t => t[k] / t.n)) : null; return a || b ? `<tr><td>${label}</td><td class="num"><b>${pct(a)}</b> ${b != null && up != null ? delta(a, b, { asPct: true, higherIsBetter: up }) : ''}</td>${them.length ? `<td class="num">${pct(b)}</td>` : ''}</tr>` : ''; }).join('')}</tbody></table>` : '<p class="small muted">How each boss hit landed (crushing, blocked, dodged …) is collected from now on and shows here after the next updates.</p>'}
     ${rows.length ? `<h4 style="margin-top:12px">Mitigation uptime</h4><table class="cmp"><thead><tr><th>Buff</th><th class="num">You</th><th class="num">Them</th></tr></thead><tbody>${rows.map(a => `<tr><td>${abilityIcon(a)} ${esc(a.name)}</td><td class="num"><b>${pct(a.mine, 0)}</b> ${delta(a.mine, a.top, { asPct: true, digits: 0 })}</td><td class="num">${pct(a.top, 0)}</td></tr>`).join('')}</tbody></table>` : ''}</div>`;
 }
