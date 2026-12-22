@@ -1,2 +1,3 @@
 # Links in Discord #logs are found automatically. Extra Warcraft Logs links can be added here, one per line.
 https://forever.warcraftlogs.com/reports/cZwpdJnFT6PQ3jNf
+https://forever.warcraftlogs.com/reports/GX9ZKPgkD4MFhrC8
