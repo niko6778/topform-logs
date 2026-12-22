@@ -1,0 +1,24 @@
+# Udvikling: prøver nye opslag mod Warcraft Logs og bygger simulatoren (kun fra grenen "lab")
+name: Lab
+on:
+  push:
+    branches: [lab]
+    paths: ['lab/**']
+permissions:
+  contents: write
+concurrency:
+  group: lab
+  cancel-in-progress: true
+jobs:
+  lab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - env:
+          WCL_ID: ${{ secrets.WCL_ID }}
+          WCL_SECRET: ${{ secrets.WCL_SECRET }}
+        run: bash lab/run.sh
