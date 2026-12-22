@@ -115,8 +115,9 @@ export async function deepFight(kit, gql, code, fight, players) {
   const rd = reader(gql, code, fight.id), m = await rd.meta(), out = { v: 1, at: Date.now() };
   const bosses = bossesOf(kit, m), start = m.f.startTime;
   const raid = await kit.fetchHealerFight(rd, code, fight.id);
-  // Bossens liv: fra det, raidet gjorde af skade på den
-  const hp = await rd.events('resources-hp', code, start, m.f.endTime, {});
+  // Bossens liv: står på hvert hit. De to, der gjorde mest skade, er nok til at følge den hele vejen
+  const top = ((await rd.table('damage-done', code)).entries || []).filter(e => players.some(p => p.id === e.id && p.role !== 'healers')).sort((a, b) => b.total - a.total).slice(0, 2);
+  const hp = (await Promise.all(top.map(p => rd.events('resources-hp', code, start, m.f.endTime, { sourceid: p.id })))).flat();
   out.hp = hpCurve(kit, hp, bosses, start); out.bosses = [...new Set(bosses.values())];
   const deb = await rd.bossDebuffs(code, start, m.f.endTime), tot = deb.totalTime || m.f.endTime - start;
   out.deb = (deb.auras || []).map(a => ({ id: a.guid, name: a.name, icon: a.abilityIcon, uptime: r3(Math.min(1, a.totalUptime / tot)), uses: a.totalUses }));
@@ -139,4 +140,27 @@ export async function deepFight(kit, gql, code, fight, players) {
 export async function deepTank(kit, gql, code, fightId, name) {
   const d = await kit.fetchTankFightLite(reader(gql, code, fightId), code, fightId, name);
   return tankOut(kit.tankMetrics(d));
+}
+
+/** De andre spillere: talenter/enchants ved pull og bossens liv, så pauser og talenter kan sammenlignes. Ca. 2 point pr. spiller.
+ *  list: [{ code, fight: {id,startTime,endTime}, enc, id, t }] – t (den gemte spiller) udfyldes direkte. */
+export async function addPulls(kit, gql, list) {
+  let n = 0;
+  for (let i = 0; i < list.length; i += 6) {
+    const group = list.slice(i, i + 6);
+    const d = await gql(`{ reportData { ${group.map((p, k) => { const f = `fightIDs:[${p.fight.id}], startTime:${p.fight.startTime}, endTime:${p.fight.endTime}`;
+      return `r${k}: report(code:${q(p.code)}) { fights(fightIDs:[${p.fight.id}]) { enemyNPCs { id gameID } } masterData { actors(type:"NPC") { id name subType gameID } }
+        ci: events(dataType:CombatantInfo, ${f}, sourceID:${p.id}) { data } hp: events(dataType:DamageDone, ${f}, sourceID:${p.id}, includeResources:true, limit:10000) { data } }`; }).join('\n')} } }`, {}, group.length * 3);
+    group.forEach((p, k) => {
+      const r = d.reportData['r' + k]; if (!r) { p.t.pull = p.t.pull || null; return; }
+      const c = ((r.ci && r.ci.data) || []).find(e => e.gear && e.gear.length);
+      p.t.pull = c ? pullInfo(kit, kit.normalizeCombatantInfo(c)) : null;
+      const inFight = new Set(((r.fights[0] || {}).enemyNPCs || []).map(e => e.id));
+      const bosses = new Map(r.masterData.actors.filter(a => inFight.has(a.id) && kit.isBossEnemy({ type: a.subType, guid: a.gameID }, p.enc)).map(a => [a.id, a.name]));
+      const hp = hpCurve(kit, (r.hp && r.hp.data) || [], bosses, p.fight.startTime);
+      if (hp.length >= 8) { p.t.hp = hp; p.t.hpB = [...new Set(bosses.values())]; }
+      n++;
+    });
+  }
+  return n;
 }

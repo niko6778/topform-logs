@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { loadKit, deepFight, deepTank } from '../tools/deep.mjs';
+import { loadKit, deepFight, deepTank, addPulls } from '../tools/deep.mjs';
 const { WCL_ID, WCL_SECRET } = process.env, API = 'https://www.warcraftlogs.com/api/v2/client';
 let token, points, waited = false;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -36,6 +36,7 @@ const one = players.find(p => p.role === 'dps');
 await gql(`{ reportData { report(code:"${code}") { a: events(dataType:DamageDone, sourceID:${one.id}, includeResources:true, limit:10000, ${f}) { data nextPageTimestamp } } } }`);
 try {
   const d = await deepFight(kit, gql, code, { id }, players);
+  fs.mkdirSync('result/deep', { recursive: true }); fs.writeFileSync(`result/deep/${code}-${id}.json`, JSON.stringify(d));
   console.log('size', JSON.stringify(d).length, Object.keys(d).join());
   console.log('hp', d.bosses, d.hp.length, cut(d.hp, 300)); console.log('deb', cut(d.deb, 1500));
   console.log('ci', cut(Object.entries(d.ci).slice(0, 2), 2500)); console.log('healErr', d.healErr, 'tankErr', cut(d.tankErr));
@@ -43,4 +44,17 @@ try {
   console.log('dead', cut(d.dead, 1500));
   for (const [n, h] of Object.entries(d.tank)) console.log('TANK', n, cut(h, 6000));
 } catch (e) { console.log(e.stack); }
-try { console.log('PEER', cut(await deepTank(kit, gql, '9NvtRH6JcGDWZVdY', 53, 'Korr Earthscar'), 2500)); } catch (e) { console.log(e.stack); }
+// Sammenligning: de fem fra tops for en dps, en healer og en tank på samme boss
+const fr = rep.kills.find(k => k.id === id), base = 'https://niko6778.github.io/topform-logs/data/';
+fs.mkdirSync('result/tops', { recursive: true });
+for (const s of ['Warrior-Fury-dps', 'Mage-Arcane-dps', 'Warrior-Protection-dps']) {
+  const key = `${fr.enc}-${fr.size}-${fr.diff}-${s}`;
+  try {
+    const cur = await (await fetch(base + 'tops/' + key + '.json')).json();
+    const fs2 = (await gql(`{ reportData { ${cur.tops.map((t, i) => `r${i}: report(code:"${t.code}") { fights(fightIDs:[${t.fight.id}]) { id startTime endTime } }`).join(' ')} } }`)).reportData;
+    console.log('PULLS', s, await addPulls(kit, gql, cur.tops.map((t, i) => fs2['r' + i] && { code: t.code, fight: fs2['r' + i].fights[0], enc: fr.enc, id: t.actor.id, t }).filter(Boolean)));
+    console.log(cut(cur.tops.map(t => [t.actor.name, t.hp && t.hp.length, t.hpB, t.pull && t.pull.tree]), 900));
+    if (/Prot/.test(s)) for (const t of cur.tops.slice(0, 2)) { try { t.tank = await deepTank(kit, gql, t.code, t.fight.id, t.actor.name); console.log('TANK PEER', cut(t.tank, 500)); } catch (e) { console.log(e.stack); } }
+    fs.writeFileSync(`result/tops/${key}.json`, JSON.stringify(cur));
+  } catch (e) { console.log(key, e.stack); }
+}
