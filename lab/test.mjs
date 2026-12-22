@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { loadKit, deepFight, deepTank } from '../tools/deep.mjs';
 const { WCL_ID, WCL_SECRET } = process.env, API = 'https://www.warcraftlogs.com/api/v2/client';
-let token, points;
+let token, points, waited = false;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function gql(query, variables) {
   if (!token) token = (await (await fetch('https://www.warcraftlogs.com/oauth/token', { method: 'POST', headers: { Authorization: 'Basic ' + Buffer.from(WCL_ID.trim() + ':' + WCL_SECRET.trim()).toString('base64'), 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'grant_type=client_credentials' })).json()).access_token;
@@ -12,6 +12,7 @@ async function gql(query, variables) {
     if (j.errors) console.log('ERR', JSON.stringify(j.errors).slice(0, 400), query.slice(0, 300));
     const p = j.data && j.data.rateLimitData;
     if (p) { console.log(`cost ${points ? (p.pointsSpentThisHour - points).toFixed(1) : '?'} (at ${p.pointsSpentThisHour.toFixed(0)}) ${(t.length / 1e6).toFixed(2)} MB  ${(query.match(/dataType:\w+/g) || []).join()}`); points = p.pointsSpentThisHour; }
+    if (p && !waited) { waited = true; if (p.pointsSpentThisHour > 850) { console.log('waiting for new points', p.pointsResetIn); await sleep((p.pointsResetIn + 2) * 1000); i--; continue; } }
     return j.data;
   }
 }
@@ -19,7 +20,11 @@ const cut = (x, n = 1200) => (JSON.stringify(x) || '').slice(0, n);
 fs.mkdirSync('data', { recursive: true });
 const kit = await loadKit('data');
 console.log(Object.keys(kit).join());
-const code = 'H2R1w3Qrhkv9fXcC', id = 5;
+const idx = await (await fetch('https://niko6778.github.io/topform-logs/data/index.json?t=' + Date.now())).json();
+const all = (await gql(`{ reportData { ${idx.reports.map((r, i) => `r${i}: report(code:"${r.code}") { visibility }`).join(' ')} } }`)).reportData;
+idx.reports.forEach((r, i) => console.log('ACCESS', r.code, r.host, new Date(r.start).toISOString().slice(0, 10), r.kills.length, 'kills', all['r' + i] ? all['r' + i].visibility : 'NO ACCESS'));
+const rep = idx.reports.find((r, i) => all['r' + i] && r.kills.some(k => k.enc < 4000 && k.size === 20)), code = rep.code, id = rep.kills.find(k => k.size === 20).id;
+console.log('testing', code, id);
 const x = (await gql(`{ reportData { report(code:"${code}") { fights(fightIDs:[${id}]) { startTime endTime encounterID } } } }`)).reportData.report.fights[0];
 const f = `fightIDs:[${id}], startTime:${x.startTime}, endTime:${x.endTime}`;
 const g = (await gql(`{ reportData { report(code:"${code}") { a: graph(dataType:Resources, hostilityType:Enemies, abilityID:1000, ${f}) } } }`)).reportData.report.a;
