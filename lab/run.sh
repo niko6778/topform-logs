@@ -1,1 +1,1 @@
-node lab/other.mjs
+node lab/versus.mjs
