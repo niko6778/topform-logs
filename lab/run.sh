@@ -1,1 +1,1 @@
-node lab/strat.mjs
+node lab/mech.mjs
