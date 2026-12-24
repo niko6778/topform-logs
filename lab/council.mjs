@@ -16,9 +16,6 @@ async function gql(query, variables) {
   }
 }
 const cut = (x, n = 1200) => (JSON.stringify(x) || '').slice(0, n);
-fs.mkdirSync('data', { recursive: true });
-const kit = await loadKit('data');
-console.log(Object.keys(kit).join());
 // Council of Thorns: alle egne pulls mod verdens hurtigste kills
 fs.mkdirSync('result', { recursive: true });
 const CODE = 'nkqN1WtrFMKRZL4a', ENC = 3347;
