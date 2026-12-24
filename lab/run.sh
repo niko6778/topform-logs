@@ -1,1 +1,1 @@
-node lab/versus.mjs
+node lab/strat.mjs
