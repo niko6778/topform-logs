@@ -1,1 +1,1 @@
-node lab/council.mjs
+node lab/nythus.mjs
