@@ -292,7 +292,7 @@ async function viewBoss(p, rep, f, group) {
   if (!TALENTS) TALENTS = await fetch('data/sim/talents.json').then(r => (r.ok ? r.json() : {})).catch(() => ({}));
   return viewPlayer({ code: rep.code, host: rep.host, kills: mine.map(x => x.f) }, {
     actor: { id: d.id, name: p.name }, det: { icon: d.icon }, spec: d.spec, cls: d.cls, role: d.role, me, deep, night, dropped,
-    groups: { peers: others(pe, 'peers'), world: others(w, 'world') }, group, raid: raidMates(data, p.name),
+    groups: { peers: others(pe, 'peers'), world: others(w, 'world') }, group, edge: !!(pe && pe.edge), raid: raidMates(data, p.name),
     parse: k, fight: { ...f, startTime: 0, endTime: f.endTime - f.startTime } });
 }
 

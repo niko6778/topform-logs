@@ -73,7 +73,7 @@ function viewPlayer(rep, A) {
     </div>
     <div class="seg" role="tablist" aria-label="Compare with">
       ${['peers', 'world'].map(g => `<button role="tab" aria-selected="${g === group}" class="${g === group ? 'on' : ''}" data-group="${g}" ${groups[g].length ? '' : 'disabled'}>
-        <b>${label[g]}</b><span class="small">${g === 'peers' ? 'players ranked a bit above you, with gear and kill time like yours' : `the best ${esc(spec)} ${esc(cls)}s in the world`}${groups[g].length ? ` · ${groups[g].length}` : ' · not fetched yet'}</span></button>`).join('')}
+        <b>${label[g]}</b><span class="small">${g === 'peers' ? (A.edge ? 'the closest players Warcraft Logs shows (around #2,000)' : 'players ranked a bit above you, with gear and kill time like yours') : `the best ${esc(spec)} ${esc(cls)}s in the world`}${groups[g].length ? ` · ${groups[g].length}` : ' · not fetched yet'}</span></button>`).join('')}
     </div>`;
 
   if (!tops.length) {
@@ -118,6 +118,7 @@ function viewPlayer(rep, A) {
   const gearRows = compareGear(me, tops), cons = consumeRows(me, tops), luck = luckOf(me, A.night || []);
   const gap = (avg(tops, s => s.perSec) || 0) - me.perSec;
   const diffCard = `<div class="card"><h3>Biggest differences</h3>${how('exact', `Numbers come straight from Warcraft Logs. Their column is an average of only ${tops.length} players, so one unusual kill can move it.`)}
+${A.edge && group === 'peers' ? '<p class="small muted" style="margin:2px 0 6px">Warcraft Logs only shows the top 2,000, so these are the closest players above you. They can be a good step ahead.</p>' : ''}
       <p class="small muted" style="margin:2px 0 10px">You against ${label[group].toLowerCase()} (${tops.length} players)${gap > 0 ? ` – they do <b>${fmt(gap)} more ${unit}</b>` : ''}. The green/red number shows how far you are from them.</p>
       <div class="diff-grid"><div class="table-wrap">${statTable}</div>
       <div>${me.stats && me.stats.crit ? `<p class="small muted">Your crit rating: ${me.stats.crit}. Hit rating is not in the logs, so hit is judged from how often your attacks missed (rows above and in the gear check).</p>` : ''}</div></div>
