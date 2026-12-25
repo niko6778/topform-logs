@@ -12,6 +12,10 @@ async function gql(query) {
     console.log('points', j.data.rateLimitData.pointsSpentThisHour); return j.data;
   }
 }
+const pd = (await gql(`{ reportData { report(code:"nkqN1WtrFMKRZL4a") { masterData { actors(type:"Player") { id name } } } } }`)).reportData.report.masterData.actors;
+const id = n => pd.find(a => a.name === n).id, W = id("Protox Lea"), T = `table(dataType:Debuffs, fightIDs:[21], startTime:0, endTime:99999999`;
+const t = (await gql(`{ reportData { report(code:"nkqN1WtrFMKRZL4a") { a: ${T}, hostilityType:Enemies, sourceID:${W}) b: ${T}, hostilityType:Enemies, filterExpression:"source.id = ${W}") c: ${T}, sourceID:${W}) d: ${T}, hostilityType:Enemies) } } }`)).reportData.report;
+for (const k in t) console.log("GOT debuffs", k, ((t[k].data || {}).auras || []).map(x => `${x.name} ${x.totalUptime}`).join(", ").slice(0, 700));
 const O = 'mLpWqwNKH8tCkn13', N = 'nkqN1WtrFMKRZL4a', H = 'H2R1w3Qrhkv9fXcC';
-const all = [[O, 17], [N, 21], [O, 13], [O, 22], [O, 25], [O, 47], [N, 13], [O, 43], [REFERENCE.code, 3, 3344], [REFERENCE.code, 18, 3345], [REFERENCE.code, 21, 3346], [REFERENCE.code, 7, 3339], [REFERENCE.code, 24, 3341]];
+const all = [[O, 17], [O, 13], [O, 22], [N, 21]];
 for (const [c, i, enc] of all) try { const m = await mechFight(gql, c, i); fs.writeFileSync(`result/${enc ? `ref-${enc}-20-3` : `${c}-${i}`}.json`, JSON.stringify(enc ? { ...m, guild: REFERENCE.guild, code: c, fight: i } : m)); console.log('GOT', c, i); } catch (e) { console.log('FAIL', c, i, e.message); }
