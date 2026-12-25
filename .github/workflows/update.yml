@@ -5,7 +5,7 @@ name: Update logs
 on:
   schedule:
     - cron: '17 * * * *'
-    # Raid-aftener (mandag og torsdag, ca. 19-24 dansk tid): oftere, så nye kills kommer med undervejs
+    # Raid-aftener (mandag og torsdag, 19:30-22:45 dansk tid): oftere, så nye kills kommer med undervejs
     - cron: '37,57 15-22 * * 1,4'
   workflow_dispatch:
   push:
