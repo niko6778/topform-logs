@@ -8,6 +8,11 @@ const plain = n => String(n || '').replace(/ \(Rank \d+\)$/, '');
 export const REFERENCE = { guild: 'Unmuted', code: 'mhcHVznQ7Z2Tfdar', size: 20,
   fights: { 3337: 1, 3344: 3, 3339: 7, 3340: 12, 3338: 14, 3345: 18, 3346: 21, 3341: 24, 3342: 28, 3343: 32, 3347: 34, 3348: 36, 3349: 38 } };
 
+// Skade, som loggen skriver på en spiller (den ramte, eller den der gav den videre), men som kommer fra bossen
+const SPREAD = /^(Mycosis|Reeking Miasma|Fractured Soul|Arcane Bloom|Umbral Collapse|Lunar Collapse|Heaven's Wrath|Collapsing Star|Malignancy|Detonate|Tortured Mind|Spore Explosion)$/;
+// Racials og trinkets, der kun virker på en selv, er ikke dispels
+const SELF = /will to survive|luffa|stoneform|escape artist|will of the forsaken|insignia|medallion|every man|anti-venom/i;
+
 export async function mechFight(gql, code, fightId) {
   const report = async (body, cost) => { const r = (await gql(`{ reportData { report(code:${q(code)}) { ${body} } } }`, {}, cost)).reportData.report; if (!r) throw new Error('report not found: ' + code); return r; };
   const F = `fightIDs:[${fightId}], startTime:0, endTime:999999999, limit:10000`;
@@ -39,7 +44,7 @@ export function mechSummary(r, f) {
   // Dispels: kun debuffs på vores egne. "up" = hvor mange gange debuffen blev lagt på en spiller
   const disp = new Map(), since = new Map(), purge = new Map();
   for (const e of ev('disp')) {
-    if (e.type !== 'dispel' || !friendly(e.sourceID)) continue;
+    if (e.type !== 'dispel' || !friendly(e.sourceID) || SELF.test(nameOf(e.abilityGameID))) continue;
     const mine = friendly(e.targetID), x = row(mine ? disp : purge, e.extraAbilityGameID, () => ({ n: 0, up: 0, by: {}, w: [] }));
     x.n++; add(x.by, who(e.sourceID)); const spell = nameOf(e.abilityGameID); if (!x.w.includes(spell)) x.w.push(spell);
   }
@@ -73,14 +78,16 @@ export function mechSummary(r, f) {
     if (!isPlayer(e.targetID)) continue;
     const dmg = (e.amount || 0) + (e.absorbed || 0); if (!dmg) continue;
     const n = nameOf(e.abilityGameID), l = last.get(e.targetID) || last.set(e.targetID, []).get(e.targetID); l.push([e.timestamp, n, e.amount || 0]);
-    if (!actors.get(e.sourceID) || friendly(e.sourceID) || !(e.sourceID > 0)) continue;
+    if (!SPREAD.test(n) && (!actors.get(e.sourceID) || friendly(e.sourceID) || !(e.sourceID > 0))) continue;
     const x = row(hits, e.abilityGameID, () => ({ n: 0, dmg: 0, who: {} })), p = x.who[who(e.targetID)] = x.who[who(e.targetID)] || [0, 0];
     x.n++; x.dmg += dmg; p[0]++; p[1] += dmg;
   }
   out.hits = [...hits.values()].sort((a, b) => b.dmg - a.dmg).slice(0, 20);
   out.dead = ev('dead').filter(e => e.type === 'death' && isPlayer(e.targetID)).map(e => {
     const l = (last.get(e.targetID) || []).filter(([t]) => t <= e.timestamp + 50 && t > e.timestamp - 5000).slice(-6);
-    return { n: who(e.targetID), t: Math.round(sec(e.timestamp)), by: e.killingAbilityGameID ? nameOf(e.killingAbilityGameID) : l.length ? l[l.length - 1][1] : null, last: l.map(([t, n, a]) => [Math.round((e.timestamp - t) / 100) / 10, n, a]) };
+    // Spirit of Redemption: priesten "dør" i loggen ca. 15 sekunder efter det slag, der dræbte
+    const l0 = l.length ? null : (last.get(e.targetID) || []).filter(([t]) => t <= e.timestamp && t > e.timestamp - 17000).pop();
+    return { n: who(e.targetID), t: Math.round(sec(e.timestamp)), by: e.killingAbilityGameID ? nameOf(e.killingAbilityGameID) : l.length ? l[l.length - 1][1] : l0 ? l0[1] : null, last: l.map(([t, n, a]) => [Math.round((e.timestamp - t) / 100) / 10, n, a]) };
   });
   return out;
 }

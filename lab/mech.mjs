@@ -13,6 +13,5 @@ async function gql(query) {
   }
 }
 const O = 'mLpWqwNKH8tCkn13', N = 'nkqN1WtrFMKRZL4a', H = 'H2R1w3Qrhkv9fXcC';
-const all = [[N, 21], [N, 13], [N, 12], [REFERENCE.code, 38, 3349], [REFERENCE.code, 36, 3348], [REFERENCE.code, 34, 3347], ...[53, 47, 43, 31, 25, 22, 17, 13, 11, 8].map(i => [O, i]),
-  ...Object.entries(REFERENCE.fights).filter(([, i]) => i < 34).map(([e, i]) => [REFERENCE.code, i, e]), [H, 5], [H, 6], [H, 9]];
+const all = [[O, 17], [N, 21], [O, 13], [O, 22], [O, 25], [O, 47], [N, 13], [O, 43], [REFERENCE.code, 3, 3344], [REFERENCE.code, 18, 3345], [REFERENCE.code, 21, 3346], [REFERENCE.code, 7, 3339], [REFERENCE.code, 24, 3341]];
 for (const [c, i, enc] of all) try { const m = await mechFight(gql, c, i); fs.writeFileSync(`result/${enc ? `ref-${enc}-20-3` : `${c}-${i}`}.json`, JSON.stringify(enc ? { ...m, guild: REFERENCE.guild, code: c, fight: i } : m)); console.log('GOT', c, i); } catch (e) { console.log('FAIL', c, i, e.message); }
