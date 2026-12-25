@@ -245,7 +245,7 @@ function viewRaid(rep) {
       ${rows.map(r => { const head = r.role !== last ? `<tr class="group"><td colspan="${2 + rep.kills.length}">${title[r.role]}</td></tr>` : ''; last = r.role;
         return head + `<tr><td><a class="plain" href="${link({ p: r.name })}">${nameTag(r)}</a></td><td class="num">${parse(r.avg)}</td>${r.ks.map((k, i) => `<td class="num">${k ? `<a class="parse" href="${link({ p: r.name, r: rep.code, f: rep.kills[i].id })}">${parse(k.p)}</a>` : ''}</td>`).join('')}</tr>`; }).join('')}
       </tbody></table>` : '<p class="empty">No boss kills in this raid.</p>'}</div>
-    <div id="raidcmp"></div>`;
+    <div id="raidplan"></div><div id="raidcmp"></div>`;
 }
 
 // Skal være magen til topKey i tools/fetch.mjs
@@ -336,6 +336,8 @@ async function route() {
 }
 window.addEventListener('hashchange', route);
 document.addEventListener('click', e => {
+  const mb = e.target.closest("[data-mboss]");
+  if (mb && !e.ctrlKey && !e.metaKey) { e.preventDefault(); pickRaidBoss(mb.dataset.mboss); return; }
   const g = e.target.closest('[data-group]');
   if (g && !g.disabled) { e.preventDefault(); const h = new URLSearchParams(location.hash.slice(1)); h.set('c', g.dataset.group); location.hash = h; return; }
   const z = e.target.closest('[data-tlzoom]');
@@ -346,18 +348,25 @@ document.addEventListener('click', e => {
   if (e.target.closest('[data-act="rlSignOut"]')) { e.preventDefault(); firebase.auth().signOut(); return; }
   if (e.target.closest('[data-act="share"]')) { e.preventDefault(); share(); }
 });
-document.addEventListener('change', e => { if (e.target.dataset.change === 'tlwho' && TL) { TL.who = +e.target.value; $('timeline').innerHTML = timelineInner(); return; } if (e.target.dataset.change === 'pickRaidBoss') { const h = new URLSearchParams(location.hash.slice(1)); h.set('b', e.target.value); location.hash = h; return; } if (e.target.dataset.change === 'pickFight') { const h = new URLSearchParams(location.hash.slice(1)); h.set('f', e.target.value); location.hash = h; } });
+document.addEventListener('change', e => { if (e.target.dataset.change === 'tlwho' && TL) { TL.who = +e.target.value; $('timeline').innerHTML = timelineInner(); return; } if (e.target.dataset.change === "pickRaidBoss") { pickRaidBoss(e.target.value); return; } if (e.target.dataset.change === 'pickFight') { const h = new URLSearchParams(location.hash.slice(1)); h.set('f', e.target.value); location.hash = h; } });
 $('theme').addEventListener('click', () => { const r = document.documentElement; r.dataset.theme = r.dataset.theme === 'dark' ? 'light' : 'dark'; localStorage.setItem('topform.theme', r.dataset.theme); });
 document.documentElement.dataset.theme = localStorage.getItem('topform.theme') || 'dark';
 wireSearch($('top-search'));
 Promise.all([getJson('index.json'), fetch('teams.json?t=' + Date.now()).then(r => (r.ok ? r.json() : {})).catch(() => ({}))]).then(([i, t]) => { if (i) IDX = i; TEAM_CFG = (t && t.teams) || []; buildPlayers(); buildTeams(); return route(); }).catch(() => { $('view').innerHTML = '<p class="empty">Could not load the raids. Reload the page to try again.</p>'; });
 
 // Raid-siden: strats mod de hurtigste guilds på den valgte boss
+// Skift boss uden at tegne hele siden om, så man ikke mister sin plads
+function pickRaidBoss(id) {
+  const h = new URLSearchParams(location.hash.slice(1)), rep = IDX.reports.find(r => r.code === h.get("r")); if (!rep) return;
+  h.set("b", id); history.replaceState(null, "", "#" + h); lastHash = location.hash; fillRaidCompare(rep, +id, seq);
+}
 async function fillRaidCompare(rep, bossId, my) {
   const box = $('raidcmp'); if (!box || !rep.kills.length || rep.pug) return;
   const f = rep.kills.find(k => k.id === bossId) || rep.kills[rep.kills.length - 1];
+  planCard(rep, f).then(html => { if (my === seq && $("raidplan") && box.dataset.b === String(f.id)) { const first = !$("raidplan").innerHTML; $("raidplan").innerHTML = html; if (first && bossId) $("plan").scrollIntoView(); } }).catch(e => console.error(e));
+  box.dataset.b = f.id;
   const [fight, file] = await Promise.all([getJson(`fights/${rep.code}-${f.id}.json`).catch(() => null), getJson(`raids/${f.enc}-${f.size || 0}-${f.diff || 0}.json`).catch(() => null)]);
-  if (my !== seq) return;
+  if (my !== seq || box.dataset.b !== String(f.id)) return;
   box.innerHTML = raidCompareCard(fight && fight.raid, rep, f, file);
 }
 

@@ -615,3 +615,21 @@ nav.tabs a.on { background: var(--info-bg); box-shadow: inset 0 -2px 0 var(--acc
 .tal.both { border-color: var(--ok); } .tal.mine-only { border-color: var(--warn); } .tal.theirs { border-color: var(--bad); }
 .warn-txt { color: var(--warn); }
 @media (max-width: 620px) { .rank-row { grid-template-columns: 1fr auto; } .rank-bar { grid-column: 1; } .bar-row { grid-template-columns: 1fr 44px 70px; } .bar-row .sim-bar { display: none; } }
+
+/* Raid-siden: "Do better next time" */
+.plan-over td, .plan-over th { padding: 7px 8px; }
+.plan-over tbody tr { cursor: pointer; }
+.plan-over tbody tr:hover td { background: var(--card-2); }
+.plan-over tr.on td { background: var(--info-bg); }
+.plan-over tr.on td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+.plan-over td:first-child { white-space: nowrap; font-weight: 600; }
+.plan-boss { margin-top: 18px; padding-top: 4px; border-top: 1px solid var(--line-2); }
+.plan-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.plan-head h4 { margin: 10px 0; font-size: 16px; }
+.plan-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 0 28px; }
+.plan h5 { margin: 14px 0 6px; font-size: 13px; }
+.plan-cols h5 { margin-top: 4px; }
+.plan-cols ol, .plan-cols ul, .plan-dead { margin: 0 0 10px; padding-left: 20px; }
+.plan-cols li, .plan-dead li { margin: 4px 0; }
+.plan-t .tip { white-space: normal; max-width: 300px; }
+.plan { scroll-margin-top: 70px; }

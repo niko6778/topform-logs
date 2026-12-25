@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { loadKit, deepFight, deepTank, addPulls } from './deep.mjs';
+import { mechFight, REFERENCE } from './mech.mjs';
 const { summarize, matchRoster, looseName, talentSplit, fixSpec, swingsOf, targetsOf } = createRequire(import.meta.url)('../site/calc.js');
 
 const OUT = process.argv[2] || 'data';
@@ -26,7 +27,7 @@ const DISCOVER_DAYS = 21;      // hvor langt tilbage vi leder efter uploadernes 
 const MIN_KNOWN = 6;           // så mange kendte Topform-raiders skal være med, før en log tælles med
 const END = Date.now() + 55 * 60e3; // én omgang; jobbet venter selv på nye point og kører en ny omgang
 
-for (const d of ['', 'deep', 'fights', 'tops', 'peers', 'raids']) fs.mkdirSync(path.join(OUT, d), { recursive: true });
+for (const d of ['', 'deep', 'fights', 'tops', 'peers', 'raids', 'mech']) fs.mkdirSync(path.join(OUT, d), { recursive: true });
 const read = (f, def) => { try { return JSON.parse(fs.readFileSync(path.join(OUT, f), 'utf8')); } catch { return def; } };
 const compact = (k, v) => (typeof v === 'number' && !Number.isInteger(v) ? Math.round(v * 1e4) / 1e4 : v);
 const write = (f, o) => fs.writeFileSync(path.join(OUT, f), JSON.stringify(o, compact));
@@ -300,6 +301,24 @@ async function raidSummary(code, fight, sh) {
   const deaths = (data(sh.deaths).entries || []).map(e => ({ n: e.name, t: Math.round(((e.timestamp || 0) - fight.startTime) / 1000), by: e.killingBlow && e.killingBlow.name }));
   const taken = (data(sh.taken).entries || []).reduce((a, e) => a + (e.total || 0), 0);
   return { dur, players, targets, split: !!split, deaths, takenPerSec: Math.round(taken / dur) };
+}
+
+// ---------- Mekanikker pr. kill: dispels, interrupts, hvem blev ramt af hvad ----------
+async function updateMech(fights) {
+  const get = async (file, what, code, id, extra = {}) => {
+    const cur = read(file, null);
+    if (cur && (cur.v === 1 || (cur.tries || 0) >= 3)) return;
+    const got = await attempt(what, () => mechFight(gql, code, id));
+    write(file, got ? { ...got, ...extra } : { tries: ((cur && cur.tries) || 0) + 1 }); // privat log eller fejl: højst 3 forsøg
+    if (got) console.log(`  ${what}`);
+  };
+  const ours = fights.filter(([rep]) => !rep.pug); // nyeste raid først, som resten
+  for (const [rep, fight] of ours) await get(`mech/${rep.code}-${fight.id}.json`, 'mechanics on ' + fight.name, rep.code, fight.id);
+  for (const fight of new Map(ours.map(([, f]) => [raidKey(f), f])).values()) {
+    const known = fight.size === REFERENCE.size && REFERENCE.fights[fight.enc];
+    const top = known ? { guild: REFERENCE.guild, code: REFERENCE.code, fightID: known } : (read(`raids/${raidKey(fight)}.json`, { kills: [] }).kills || [])[0];
+    if (top) await get(`mech/ref-${raidKey(fight)}.json`, `mechanics of ${top.guild} on ${fight.name}`, top.code, top.fightID, { guild: top.guild, code: top.code, fight: top.fightID });
+  }
 }
 
 // De hurtigste kills i verden på samme boss (samme størrelse og sværhedsgrad), én pr. guild
@@ -618,6 +637,7 @@ if (!WCL_ID || !WCL_SECRET) {
       if (res && recent.includes(rep)) fights.push([rep, fight, res]);
     }
     for (const [rep, fight] of fights) await attempt('extras ' + fight.name, () => backfillExtras(rep, fight));
+    await updateMech(fights);
     await updateDeep(fights);
     // Én kø, nyeste raid først: "Your level" og "World top" for et raid hentes, før et ældre raid får noget
     const world = new Map(), peers = new Map(), jobs = [];
