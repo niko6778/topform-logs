@@ -639,8 +639,17 @@ nav.tabs a.on { background: var(--info-bg); box-shadow: inset 0 -2px 0 var(--acc
 .nx-cols h4 { margin: 4px 0 8px; }
 .nx-list, .nx-tips { list-style: none; margin: 0 0 10px; padding: 0; }
 .nx-list li, .nx-tips li { display: flex; gap: 10px; align-items: flex-start; padding: 7px 0; border-top: 1px solid var(--line); }
-.nx-list label { flex: 1; display: flex; gap: 8px; align-items: flex-start; cursor: pointer; }
-.nx-list li.done label span { text-decoration: line-through; color: var(--muted); }
+.nx-text { flex: 1; }
+.nx-move { display: grid; flex: none; }
+.nx-move button { border: 0; background: none; color: var(--muted); font-size: 10px; line-height: 1; padding: 4px 6px; cursor: pointer; }
+.nx-move button:hover:not(:disabled) { color: var(--text); }
+.nx-move button:disabled { opacity: .25; cursor: default; }
+.nx li select { flex: none; background: var(--bg); color: var(--text); border: 1px solid var(--line-2); border-radius: 6px; padding: 3px 4px; font: inherit; font-size: 12px; }
+.nx-ph { margin: 10px 0 4px; color: var(--text); }
+.nx li .btn.ghost { padding: 2px 8px; }
+.nx li form { flex: 1; }
+.nx li textarea { min-height: 0; height: 76px; }
+@media (max-width: 600px) { .nx-list li { flex-wrap: wrap; } .nx-list .nx-text { flex: 1 1 75%; } }
 .nx-tips .btn { white-space: nowrap; flex: none; }
 .nx-add { display: flex; gap: 8px; }
 .nx-add input { flex: 1; min-width: 0; }

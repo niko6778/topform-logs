@@ -96,15 +96,18 @@ async function viewRL(h) {
   const rep = raids.find(r => r.code === h.get('r')) || raids[0]; RL.rep = rep;
   const picker = `<div class="row wrap" style="gap:6px;margin-bottom:12px">${raids.slice(0, 12).map(r => `<a class="chip ${r === rep ? 'on' : ''}" href="${link({ rl: 1, r: r.code })}">${esc((r.team && r.team.name) || (typeof r.team === 'string' ? r.team : ''))} ${esc(r.zone || r.title)} <span class="muted small">${when(r.start)}</span></a>`).join('')}
     <span class="spacer"></span><span class="small muted">${esc(RL.user.email)} · <a href="#" data-act="rlSignOut">sign out</a></span></div>`;
-  const fights = (await Promise.all(rep.kills.map(f => Promise.all([getJson(`fights/${rep.code}-${f.id}.json`), getJson(`deep/${rep.code}-${f.id}.json`).catch(() => null)]).then(([d, deep]) => (d ? { f, d: { ...d, deb: deep && deep.deb } } : null))))).filter(Boolean);
+  const load = async (rep, f) => (await Promise.all([getJson(`fights/${rep.code}-${f.id}.json`), getJson(`deep/${rep.code}-${f.id}.json`).catch(() => null)]).then(([d, deep]) => (d ? { f, rep, d: { ...d, deb: deep && deep.deb } } : null)));
+  const fights = (await Promise.all(rep.kills.map(f => load(rep, f)))).filter(Boolean).sort((a, b) => inWeek(a) - inWeek(b));
   if (!fights.length) return head + picker + '<div class="card"><p class="empty">This raid is not analysed yet.</p></div>';
+  // Boss plan dækker hele raid-ugen: også bosserne fra holdets anden aften, i den rækkefølge de blev dræbt
+  const week = [...fights, ...(await Promise.all(otherBosses(rep).map(o => load(o.rep, o.f).catch(() => null)))).filter(Boolean)].sort((a, b) => inWeek(a) - inWeek(b));
   // Hvilke curses bruger verdens bedste warlocks på de samme bosser? (fra class guides / world top)
   const lockTops = {};
-  await Promise.all(fights.map(async ({ f, d }) => { const specs = [...new Set(Object.values(d.players).filter(p => p.cls === 'Warlock').map(p => p.spec))];
-    lockTops[f.id] = (await Promise.all(specs.map(spec => getJson(`tops/${topKey(f, { cls: 'Warlock', spec, role: 'dps' })}.json`).catch(() => null)))).flatMap(x => (x && x.tops) || []); }));
+  await Promise.all(week.map(async ({ f, d }) => { const specs = [...new Set(Object.values(d.players).filter(p => p.cls === 'Warlock').map(p => p.spec))];
+    lockTops[f.enc] = (await Promise.all(specs.map(spec => getJson(`tops/${topKey(f, { cls: 'Warlock', spec, role: 'dps' })}.json`).catch(() => null)))).flatMap(x => (x && x.tops) || []); }));
   const curses = curseRows(fights, lockTops);
-  await Promise.all([bossNotesLoad(fights), nextLoad(rep)]);
-  return head + picker + rlBossPlan(fights, curses, h) + await rlNext(rep) + rlSummary(fights) + rlPlayers(fights) + rlDuties(fights, curses);
+  await Promise.all([bossNotesLoad(week), nextLoad(rep)]);
+  return head + picker + rlBossPlan(week, curseRows(week, lockTops)) + await rlNext(rep) + rlSummary(fights) + rlPlayers(fights) + rlDuties(fights, curses);
 }
 
 // Pr. spiller over alle kills i raidet
@@ -236,7 +239,7 @@ function curseRows(fights, lockTops) {
     const used = CURSES.map(([name, re, dur]) => ({ name, ...dutyUptime({ re, dur, cls: 'Warlock' }, ps, lenMs, d.deb) })).filter(c => c.who.length).sort((a, b) => b.up - a.up);
     const dmg = {}; let all = 0;
     for (const [, p] of ps) { const c = curseFor(p); if (c) { dmg[c] = (dmg[c] || 0) + (p.s.total || 0); all += p.s.total || 0; } }
-    const tops = lockTops[f.id] || [];
+    const tops = lockTops[f.enc] || [];
     const topUse = name => tops.filter(t => (t.casts || []).some(c => CURSES.find(x => x[0] === name)[1].test(c.name))).length;
     // Én curse pr. warlock: de N curses der hjælper mest af jeres skade, derefter det verdens bedste bruger
     const room = Math.min(locks, CURSES.length);
@@ -285,19 +288,20 @@ function planFor(f, d, curse, st) {
 function planText(f, lines, note) {
   return [`**${shortBoss(f.name)}**`, ...lines.map(l => `${l.cls}s (${l.who.join(', ')}): ${l.tasks.map(t => t.task).join(', ')}`), ...(note ? note.split('\n').filter(Boolean) : [])].join('\n');
 }
-function rlBossPlan(fights, curses, h) {
+function rlBossPlan(fights, curses) {
   const st = rlDutyStatus(fights);
-  const f0 = fights.find(x => String(x.f.id) === h.get('bp')) || fights[0];
+  const f0 = nxCur(fights);
   const { f, d } = f0;
   const lines = planFor(f, d, curses.find(c => c.boss === f.name), st);
   const note = BP.notes[f.enc] && BP.notes[f.enc].text;
-  const tabs = fights.map(x => `<a class="chip ${x === f0 ? 'on' : ''}" href="${link({ rl: 1, r: h.get('r') || '', bp: x.f.id })}">${esc(shortBoss(x.f.name))}</a>`).join('');
+  const tabs = nxTabs(fights, f0);
   const st1 = s => !s ? '' : s.ok ? ` <span class="ok-txt small">✓ ${esc(s.txt)}</span>` : ` <span class="bad-txt small">✗ ${esc(s.txt)}</span>`;
   const editing = BP.edit === f.enc;
   const noteHtml = BP.err === 'perm' ? '<p class="small muted">Own notes per boss need the <code>bossPlans</code> rule in Firebase.</p>'
     : editing ? `<form data-form="bossNote" data-enc="${f.enc}" class="bp-edit"><textarea name="text" rows="4" maxlength="1500" placeholder="One line per point – e.g. “Tank boss facing away, melee behind”, “Spread on Frost Nova”">${esc(note || '')}</textarea><div class="row" style="gap:8px"><span class="spacer"></span><a href="#" class="btn small ghost" data-bpedit="">Cancel</a><button class="btn small" type="submit">Save</button></div></form>`
     : `${note ? `<ul class="bp-notes">${note.split('\n').filter(Boolean).map(l => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}<a href="#" class="small" data-bpedit="${f.enc}">✎ ${note ? 'Edit raid notes' : 'Add raid notes (mechanics, positions)'}</a>${BP.notes[f.enc] ? ` <span class="small muted">· ${esc(BP.notes[f.enc].by || '')}</span>` : ''}`;
-  return `<div class="card bp"><div class="row wrap" style="gap:8px;align-items:center"><h3 style="margin:0">Boss plan</h3><div class="row wrap" style="gap:6px">${tabs}</div><span class="spacer"></span><button class="btn small" data-bpcopy="${f.id}">📋 Copy for Discord</button></div>
+  return `<div class="card bp"><div class="row wrap" style="gap:8px;align-items:center"><h3 style="margin:0">Boss plan</h3><span class="spacer"></span><button class="btn small" data-bpcopy="${f.id}">📋 Copy for Discord</button></div>
+    <div class="row wrap" style="gap:6px;margin:8px 0">${tabs}</div>
     ${how('est', 'Who does what on the boss, from who is in the raid and what the best players keep up. ✓/✗ is how it went on your last kill.')}
     <ul class="bp-lines">${lines.map(l => `<li><b style="color:${CLASS_COLOR[l.cls] || 'inherit'}">${esc(l.cls)}s</b> <span class="muted small">${esc(l.who.join(', '))}</span> → ${l.tasks.map(t => `<b>${esc(t.task)}</b>${st1(t.s)}`).join(' · ')}</li>`).join('')}</ul>
     <div class="bp-own">${noteHtml}</div>
@@ -317,9 +321,9 @@ document.addEventListener('submit', async e => {
   catch (err) { toast(/permission/i.test(err.message) ? 'Not allowed – the bossPlans rule is missing in Firebase' : err.message); }
 });
 
-// ---------- Improvements for next raid: egne punkter pr. boss og hold, med forslag fra loggen ----------
+// ---------- What to say on each boss: egne punkter pr. boss og hold, med forslag fra loggen ----------
 // Gemmes i Firebase under /bossPlans/next/<hold>/<boss> (samme regel som Boss plan: kun ejeren og raid leaders)
-const NX = { data: {}, enc: null, err: '' };
+const NX = { data: {}, enc: null, err: '', edit: null }; // edit: 'i:<id>' = gemt punkt, 't:<nr>' = forslag
 // Et 40-mands raid med 20-mands bosser hører til det 20-mands hold, de fleste kommer fra – så hold A har én liste
 const nxTeam = rep => {
   let t = rep.team; const names = Object.keys(rep.chars || {}), n = x => names.filter(y => x.roster.has(y)).length;
@@ -332,23 +336,35 @@ async function nextLoad(rep) {
   try { NX.data[t] = (await firebase.database().ref('bossPlans/next/' + t).once('value')).val() || {}; NX.err = ''; }
   catch (e) { NX.err = /permission/i.test(e.message) ? 'perm' : e.message; }
 }
-const nxItems = (rep, enc) => Object.entries((NX.data[nxTeam(rep)] || {})[enc] || {}).sort((a, b) => !!a[1].done - !!b[1].done || a[1].at - b[1].at);
-const nxBosses = rep => [...rep.kills.map(f => ({ f, rep })), ...otherBosses(rep)];
-const nxText = rep => nxBosses(rep).map(({ f }) => [f, nxItems(rep, f.enc).filter(([, x]) => !x.done)]).filter(([, l]) => l.length).map(([f, l]) => [`**${shortBoss(f.name)}**`, ...l.map(([, x]) => '- ' + x.text)].join('\n')).join('\n\n');
+// Rækkefølge: fase først (0 = hele kampen), derefter den rækkefølge raid lederen har valgt
+const nxOrd = x => x.ord || x.at, nxPhase = p => (p ? 'Phase ' + p : 'Whole fight');
+const nxItems = (rep, enc) => Object.entries((NX.data[nxTeam(rep)] || {})[enc] || {}).sort((a, b) => (a[1].ph || 0) - (b[1].ph || 0) || nxOrd(a[1]) - nxOrd(b[1]));
+// Bosserne i den rækkefølge, holdet dræbte dem i raid-ugen (onsdag til onsdag), også når ugen er delt over to aftener
+const WEEK = 7 * 864e5, WEEK0 = Date.UTC(2026, 11, 9, 4);
+const nxGroups = l => [...new Set(l.map(([, x]) => x.ph || 0))].map(p => [p, l.filter(([, x]) => (x.ph || 0) === p)]);
+const inWeek = ({ f, rep }) => (((rep.start + f.startTime - WEEK0) % WEEK) + WEEK) % WEEK;
+const nxBosses = rep => [...rep.kills.map(f => ({ f, rep })), ...otherBosses(rep)].sort((a, b) => inWeek(a) - inWeek(b));
+const nxCur = all => all.find(x => x.f.enc === NX.enc) || all[0];
+const nxTabs = (all, cur, n = () => 0) => all.map(x => `<a href="#" class="chip ${x === cur ? 'on' : ''}" data-nxboss="${x.f.enc}">${esc(shortBoss(x.f.name))}${n(x) ? ` <b>${n(x)}</b>` : ''}</a>`).join('');
+const nxText = rep => nxBosses(rep).map(({ f }) => [f, nxItems(rep, f.enc)]).filter(([, l]) => l.length).map(([f, l]) => [`**${shortBoss(f.name)}**`, ...nxGroups(l).flatMap(([p, xs]) => [...(l.some(([, x]) => x.ph) ? [`__${nxPhase(p)}__`] : []), ...xs.map(([, x]) => '- ' + x.text)])].join('\n')).join('\n\n');
+const nxEdit = (key, text) => `<li><form data-form="nxEdit" data-key="${esc(key)}" class="bp-edit"><textarea name="text" rows="3" maxlength="300" aria-label="Edit the text" required>${esc(text)}</textarea><div class="row" style="gap:8px"><span class="spacer"></span><button type="button" class="btn small ghost" data-nxedit="">Cancel</button><button class="btn small primary" type="submit">${key[0] === 't' ? 'Add' : 'Save'}</button></div></form></li>`;
 async function rlNext(rep) {
-  const all = nxBosses(rep), cur = all.find(x => x.f.enc === NX.enc) || all[0]; if (!cur) return '';
+  const all = nxBosses(rep), cur = nxCur(all); if (!cur) return '';
   NX.rep = rep; NX.cur = cur.f.enc;
   const [m, ref] = await Promise.all([getJson(`mech/${cur.rep.code}-${cur.f.id}.json`).catch(() => null), getJson(`mech/ref-${cur.f.enc}-${cur.f.size || 0}-${cur.f.diff || 0}.json`).catch(() => null)]);
-  const items = nxItems(rep, cur.f.enc), have = new Set(items.map(([, x]) => x.text));
-  const tips = planTips(cur.rep, cur.f, m && m.v === 1 ? m : null, ref && ref.v === 1 ? ref : null).filter(t => !have.has(t)); NX.tips = tips;
-  const tab = x => { const n = nxItems(rep, x.f.enc).filter(([, y]) => !y.done).length; return `<a href="#" class="chip ${x === cur ? 'on' : ''}" data-nxboss="${x.f.enc}">${esc(shortBoss(x.f.name))}${n ? ` <b>${n}</b>` : ''}</a>`; };
-  const list = items.length ? `<ul class="nx-list">${items.map(([id, x]) => `<li class="${x.done ? 'done' : ''}"><label><input type="checkbox" data-nxdone="${esc(id)}" ${x.done ? 'checked' : ''}> <span>${esc(x.text)}</span></label><span class="muted small">${esc(x.by || '')}</span><button class="btn small ghost" data-nxdel="${esc(id)}" title="Remove" aria-label="Remove">✕</button></li>`).join('')}</ul>` : '<p class="muted">Nothing written for this boss yet. Write your own, or add a suggestion.</p>';
-  return `<div class="card nx"><div class="row wrap" style="gap:8px;align-items:center"><h3 style="margin:0">Improvements for next raid</h3><span class="spacer"></span><button class="btn small" data-nxcopy="1">📋 Copy all for Discord</button></div>
-    <p class="small muted" style="margin:6px 0 8px">Pick a boss and write what to do better. Tick a point off when the raid has it under control. Only raid leaders see this, and each team has its own list.</p>
-    <div class="row wrap" style="gap:6px;margin-bottom:12px">${all.map(tab).join('')}</div>
+  const items = nxItems(rep, cur.f.enc), have = new Set(items.flatMap(([, x]) => [x.text, x.src]));
+  const tips = planTips(cur.rep, cur.f, m && m.v === 1 ? m : null, ref && ref.v === 1 ? ref : null).filter(t => !have.has(t.slice(0, 300))); NX.tips = tips;
+  const pen = (key, what) => `<button class="btn small ghost" data-nxedit="${esc(key)}" title="${what}" aria-label="${what}">✎</button>`;
+  const line = ([id, x], i, g) => NX.edit === 'i:' + id ? nxEdit('i:' + id, x.text) : `<li><span class="nx-move"><button data-nxmove="-1" data-id="${esc(id)}" ${i ? '' : 'disabled'} title="Move up" aria-label="Move up">▲</button><button data-nxmove="1" data-id="${esc(id)}" ${i < g.length - 1 ? '' : 'disabled'} title="Move down" aria-label="Move down">▼</button></span>
+    <span class="nx-text">${esc(x.text)} <span class="muted small">${esc(x.by || '')}</span></span><select data-nxphase="${esc(id)}" aria-label="Phase">${[0, 1, 2, 3, 4, 5].map(p => `<option value="${p}" ${p === (x.ph || 0) ? 'selected' : ''}>${nxPhase(p)}</option>`).join('')}</select>${pen('i:' + id, 'Reword')}<button class="btn small ghost" data-nxdel="${esc(id)}" title="Remove" aria-label="Remove">✕</button></li>`;
+  const phased = items.some(([, x]) => x.ph);
+  const list = items.length ? nxGroups(items).map(([p, g]) => `${phased ? `<h5 class="nx-ph">${nxPhase(p)}</h5>` : ''}<ul class="nx-list">${g.map(line).join('')}</ul>`).join('') : '<p class="muted">Nothing written for this boss yet. Write your own, or add a suggestion.</p>';
+  return `<div class="card nx"><div class="row wrap" style="gap:8px;align-items:center"><h3 style="margin:0">What to say on each boss</h3><span class="spacer"></span><button class="btn small" data-nxcopy="1">📋 Copy all for Discord</button></div>
+    <p class="small muted" style="margin:6px 0 8px">Your talking points before each pull, in the order you killed the bosses. Pick a phase to sort the points, ▲▼ moves one within its phase, and ✎ rewords it. Only raid leaders see this, and each team has its own list.</p>
+    <div class="row wrap" style="gap:6px;margin-bottom:12px">${nxTabs(all, cur, x => nxItems(rep, x.f.enc).length)}</div>
     ${NX.err ? `<p class="bad-txt">Could not load the list${NX.err === 'perm' ? ' – the bossPlans rule is missing in Firebase' : ': ' + esc(NX.err)}.</p>` : `<div class="nx-cols"><div><h4>${esc(shortBoss(cur.f.name))}</h4>${list}
-      <form data-form="nxAdd" class="nx-add"><input type="text" name="text" class="search" maxlength="300" placeholder="Write an improvement, e.g. “Second tank taunts after Charged Shot”" aria-label="New improvement" required><button class="btn small primary" type="submit">Add</button></form></div>
-      <div><h4>Suggestions from ${when(cur.rep.start)}</h4>${tips.length ? `<ul class="nx-tips">${tips.map((t, i) => `<li><button class="btn small" data-nxtip="${i}">+ Add</button> <span>${esc(t)}</span></li>`).join('')}</ul>` : `<p class="muted">${m && m.v === 1 ? 'No more suggestions for this boss.' : 'No numbers from the log for this kill yet.'}</p>`}</div></div>`}</div>`;
+      <form data-form="nxAdd" class="nx-add"><input type="text" name="text" class="search" maxlength="300" placeholder="Write a point, e.g. “Second tank taunts after Charged Shot”" aria-label="New point" required><button class="btn small primary" type="submit">Add</button></form></div>
+      <div><h4>Suggestions from ${when(cur.rep.start)}</h4>${tips.length ? `<ul class="nx-tips">${tips.map((t, i) => NX.edit === 't:' + i ? nxEdit('t:' + i, t.slice(0, 300)) : `<li><button class="btn small" data-nxtip="${i}">+ Add</button> <span class="nx-text">${esc(t)}</span>${pen('t:' + i, 'Reword and add')}</li>`).join('')}</ul>` : `<p class="muted">${m && m.v === 1 ? 'No more suggestions for this boss.' : 'No numbers from the log for this kill yet.'}</p>`}</div></div>`}</div>`;
 }
 async function nxSave(id, v) {
   const rep = NX.rep, enc = NX.cur, t = nxTeam(rep);
@@ -357,22 +373,45 @@ async function nxSave(id, v) {
     await ref.set(v);
     const b = (NX.data[t] = NX.data[t] || {})[enc] = (NX.data[t] || {})[enc] || {};
     if (v) b[ref.key] = v; else delete b[ref.key];
-    route();
-  } catch (e) { toast(/permission/i.test(e.message) ? 'Not allowed – only raid leaders can write here' : e.message); route(); }
+    NX.edit = null; route();
+  } catch (e) { toast(/permission/i.test(e.message) ? 'Not allowed – only raid leaders can write here' : e.message); if (!NX.edit) route(); }
 }
-const nxNew = text => nxSave(null, { text: text.slice(0, 300), by: RL.user.displayName || RL.user.email.split('@')[0], at: Date.now(), done: false });
-document.addEventListener('click', e => {
+async function nxMove(id, dir) {
+  const rep = NX.rep, enc = NX.cur, items = nxItems(rep, enc), a = items.find(([k]) => k === id); if (!a) return;
+  const g = items.filter(([, x]) => (x.ph || 0) === (a[1].ph || 0)), i = g.indexOf(a), b = g[i + dir]; if (!b) return;
+  const [oa, ob] = [nxOrd(b[1]), nxOrd(a[1])];
+  try { await nxRef(rep, enc).update({ [`${a[0]}/ord`]: oa, [`${b[0]}/ord`]: oa === ob ? ob - dir : ob }); a[1].ord = oa; b[1].ord = oa === ob ? ob - dir : ob; }
+  catch (e) { toast(/permission/i.test(e.message) ? 'Not allowed – only raid leaders can write here' : e.message); }
+  route();
+}
+document.addEventListener('change', e => {
+  const id = e.target.dataset && e.target.dataset.nxphase; if (!id) return;
+  nxSave(id, { ...NX.data[nxTeam(NX.rep)][NX.cur][id], ph: +e.target.value, ord: Date.now() }); // sidst i den nye fase
+});
+// src = forslaget punktet kom fra, så det ikke foreslås igen, når teksten er skrevet om
+const nxNew = (text, src) => nxSave(null, { text: text.slice(0, 300), by: RL.user.displayName || RL.user.email.split('@')[0], at: Date.now(), ...(src ? { src: src.slice(0, 300) } : {}) });
+document.addEventListener('click', async e => {
   const on = k => e.target.closest(`[data-nx${k}]`); let x;
-  if ((x = on('boss'))) { e.preventDefault(); NX.enc = +x.dataset.nxboss; route(); }
-  else if ((x = on('tip'))) { x.disabled = true; nxNew(NX.tips[+x.dataset.nxtip]); }
+  if ((x = on('boss'))) {
+    e.preventDefault(); NX.enc = +x.dataset.nxboss; NX.edit = null; BP.edit = null;
+    // Begge kort følger den valgte boss: hold den klikkede knap samme sted på skærmen, når kortet over skifter højde
+    const sel = `${x.closest('.nx') ? '.nx' : '.bp'} [data-nxboss="${NX.enc}"]`, y = x.getBoundingClientRect().top;
+    await route(); const b = document.querySelector(sel); if (b) window.scrollBy(0, b.getBoundingClientRect().top - y);
+  }
+  else if ((x = on('tip'))) { x.disabled = true; NX.edit = null; nxNew(NX.tips[+x.dataset.nxtip]); }
+  else if ((x = on('edit'))) { NX.edit = x.dataset.nxedit || null; await route(); const t = document.querySelector('[data-form="nxEdit"] textarea'); if (t) { t.focus({ preventScroll: true }); t.setSelectionRange(t.value.length, t.value.length); } }
+  else if ((x = on('move'))) nxMove(x.dataset.id, +x.dataset.nxmove);
   else if ((x = on('del'))) nxSave(x.dataset.nxdel, null);
   else if (on('copy')) { const t = nxText(NX.rep); if (!t) toast('Nothing to copy yet'); else navigator.clipboard.writeText(t).then(() => toast('Copied – paste it in Discord')); }
 });
-document.addEventListener('change', e => {
-  const id = e.target.dataset && e.target.dataset.nxdone; if (!id) return;
-  nxSave(id, { ...NX.data[nxTeam(NX.rep)][NX.cur][id], done: e.target.checked });
+document.addEventListener('keydown', e => {
+  const f = e.target.closest && e.target.closest('[data-form="nxEdit"]'); if (!f) return;
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); f.requestSubmit(); } else if (e.key === 'Escape') { NX.edit = null; route(); }
 });
 document.addEventListener('submit', e => {
-  const f = e.target.closest('[data-form="nxAdd"]'); if (!f) return;
-  e.preventDefault(); const t = new FormData(f).get('text').trim(); if (t) nxNew(t);
+  const f = e.target.closest('[data-form="nxAdd"], [data-form="nxEdit"]'); if (!f) return;
+  e.preventDefault(); const t = new FormData(f).get('text').replace(/\s+/g, ' ').trim(); if (!t) return;
+  if (f.dataset.form === 'nxAdd') return void nxNew(t);
+  const [k, id] = [f.dataset.key[0], f.dataset.key.slice(2)];
+  if (k === 't') nxNew(t, NX.tips[+id]); else nxSave(id, { ...NX.data[nxTeam(NX.rep)][NX.cur][id], text: t });
 });
