@@ -1,6 +1,7 @@
 // Henter Topforms logs fra Warcraft Logs og gemmer færdige analyser som JSON til siden.
 // Kører på GitHub (se .github/workflows/update.yml). Nøglen findes kun som GitHub-secret.
 //   node tools/fetch.mjs <mappe til data>
+//   node tools/fetch.mjs <mappe til data> live   (raid-aftener: kun nye boss kills, 1-2 point når intet er sket)
 //
 // Rækkefølge hver time, indtil timens API-point er brugt (gratis client: 1000 point/time, ca. 1 point pr. tabel):
 //   1. find logs (Discord #logs, logs.txt, og andre logs fra dem der plejer at uploade Topforms raids)
@@ -14,11 +15,13 @@ import { loadKit, deepFight, deepTank, addPulls } from './deep.mjs';
 import { mechFight, REFERENCE } from './mech.mjs';
 const { summarize, matchRoster, looseName, talentSplit, fixSpec, swingsOf, targetsOf } = createRequire(import.meta.url)('../site/calc.js');
 
-const OUT = process.argv[2] || 'data';
+const OUT = process.argv[2] || 'data', LIVE = process.argv[3] === 'live';
 const { WCL_ID, WCL_SECRET, LOGS_URL } = process.env;
 const WORLD_N = 5;             // verdens top: så mange
 const PEER_N = 5;              // dit niveau: så mange
 const KEEP_POINTS = 25;        // så mange API-point lader vi være tilbage i timen
+const RAID_KEEP = 600;         // mens I raider: så mange point gemmes til nye boss kills (et kill koster ca. 60)
+let keep = KEEP_POINTS;
 const LIVE_MS = 2 * 864e5;     // rapporter yngre end dette tjekkes for nye kills
 const PARSE_MS = 14 * 864e5;   // parses ændrer sig, mens andre guilds raider
 const WORLD_MS = 4 * 864e5;    // hvor længe en liste over verdens top er frisk (for raids fra den seneste uge)
@@ -55,7 +58,7 @@ async function login() {
 }
 async function gql(query, variables, cost = 3) {
   if (Date.now() > END) throw new OutOfPoints('time is up, continuing in the next run');
-  if (points && points.limitPerHour - points.pointsSpentThisHour < KEEP_POINTS + cost) throw new OutOfPoints('API points used for this hour, continuing in the next run');
+  if (points && points.limitPerHour - points.pointsSpentThisHour < keep + cost) throw new OutOfPoints('API points used for this hour, continuing in the next run');
   if (!token) await login();
   for (let attempt = 0; ; attempt++) {
     const res = await fetch(API, {
@@ -106,20 +109,19 @@ async function playerTables(list, withEvents) {
       main: table(dataType:${mainType(p.role)}, ${f}, sourceID:${p.id})
       casts: table(dataType:Casts, ${f}, sourceID:${p.id})
       buffs: table(dataType:Buffs, ${f}, targetID:${p.id})
-      debuffs: table(dataType:Debuffs, hostilityType:Enemies, ${f}, sourceID:${p.id})
       ${p.tank ? `taken: table(dataType:DamageTaken, ${f}, sourceID:${p.id})` : ''}
       ${p.all ? '' : `all: table(dataType:${mainType(p.role)}, ${f})`}
       ${p.role === 'healers' ? '' : `tgt: table(dataType:DamageDone, ${f}, sourceID:${p.id}, viewBy:Target)`}
       ${withEvents ? `events(dataType:Casts, ${f}, sourceID:${p.id}, limit:4000) { data }` : ''} }`;
   });
-  const cost = list.reduce((a, p) => a + 4 + (p.role === 'healers' ? 0 : 1) + (p.tank ? 1 : 0) + (p.all ? 0 : 1) + (withEvents ? 1 : 0), 1);
+  const cost = list.reduce((a, p) => a + 3 + (p.role === 'healers' ? 0 : 1) + (p.tank ? 1 : 0) + (p.all ? 0 : 1) + (withEvents ? 1 : 0), 1);
   const d = await gql(`{ reportData { ${parts.join('\n')} } }`, {}, cost);
   return list.map((p, i) => {
     const r = d.reportData['r' + i];
     if (!r) return null;
     const allEntries = data(p.all || r.all).entries || [];
     return {
-      main: data(r.main), casts: data(r.casts), buffs: data(r.buffs), debuffs: data(r.debuffs), taken: r.taken ? data(r.taken) : null, tgt: r.tgt ? data(r.tgt) : null,
+      main: data(r.main), casts: data(r.casts), buffs: data(r.buffs), taken: r.taken ? data(r.taken) : null, tgt: r.tgt ? data(r.tgt) : null,
       allEntry: allEntries.find(e => e.id === p.id) || allEntries.find(e => e.name === p.name) || {},
       events: r.events ? (r.events.data || []).filter(e => e.sourceID === p.id) : null,
     };
@@ -173,7 +175,8 @@ async function findLogs() {
 }
 // Andre logs fra de samme uploadere (og guilden, hvis loggen er lagt under en guild)
 // Guildens egen side (forever.warcraftlogs.com/guild/eu/pvp/topform) er hovedkilden: alle logs der lægges under guilden tages med.
-const GUILD = { name: 'Topform', server: 'pvp', region: 'eu' };
+const GUILD = { name: 'Topform', server: 'pvp', region: 'eu', id: 835610 }; // id: guildens nummer hos Warcraft Logs (opslag via spillere finder den ikke)
+index.guildId = index.guildId || GUILD.id;
 // Raid-hold og deres raid leaders (site/teams.json – udgives også, så siden kan navngive holdene)
 const TEAMS_CFG = (() => { try { return JSON.parse(fs.readFileSync('site/teams.json', 'utf8')).teams || []; } catch { return []; } })();
 const nameKey = s => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ\s'’-]/g, '');
@@ -246,6 +249,7 @@ async function updateReport(host, code) {
       code, host, title: r.title, zone: r.zone && r.zone.name, exp: r.zone && r.zone.expansion ? r.zone.expansion.id : null, start: r.startTime, owner: r.owner ? r.owner.id : null, guild: r.guild ? r.guild.id : null,
       kills: boss.filter(f => f.kill).map(f => ({ id: f.id, enc: f.encounterID, name: f.name, size: f.size, diff: f.difficulty, startTime: f.startTime, endTime: f.endTime })),
       wipes: boss.filter(f => !f.kill).length,
+      seen: boss.filter(f => f.kill).length, // alle kills i loggen, også dem en anden logger allerede har
       chars: old ? old.chars : {},
       pug: old && old.pug !== undefined ? old.pug : (index.pugs || []).includes(code) && !TEAMS_CFG.some(t => (t.reports || []).includes(code)),
     };
@@ -622,12 +626,59 @@ async function updatePeers(fight, p, k, me, maxAge = PEER_MS) {
   console.log(`  peers ${p.spec} ${p.cls} on ${fight.name} (rank ~${k.r}): ${tops.length}`);
 }
 
+// ---------- Live: på raid-aftener kigges der efter nye boss kills hvert par minutter ----------
+// Ét opslag (1-2 point) viser alle guildens logs i gang og deres kills. Kun når der er et nyt kill, hentes resten.
+// Kræver at loggeren bruger "Live Log" i Warcraft Logs-uploaderen. Skriver live.txt (kig igen snart) og changed.txt (udgiv).
+const ACTIVE_MS = 40 * 60e3; // en log der ikke er vokset i så lang tid, er slut
+function raidTime() {
+  if (process.env.RAID_TIME) return process.env.RAID_TIME === '1';
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Copenhagen', weekday: 'short', hour: '2-digit', hourCycle: 'h23' }).formatToParts(new Date()).map(x => [x.type, x.value]));
+  return /Mon|Thu/.test(p.weekday) && +p.hour >= 17; // mandag og torsdag 17-24 dansk tid
+}
+const isLive = () => { const l = read('live.json', { logs: [] }); return l.logs.length > 0 && Date.now() - (l.at || 0) < 3 * 3600e3; };
+async function liveRun() {
+  const since = Date.now() - 14 * 3600e3, was = read('live.json', { logs: [] });
+  const body = 'code title startTime endTime fights(killType:Kills) { id encounterID }';
+  const linked = [...await findLogs()].map(([code]) => code).filter(c => { const r = index.reports.find(x => x.code === c); return r ? r.start > since : !index.rejected.includes(c); }).slice(0, 12);
+  const d = await gql(`{ reportData { g: reports(guildID:${index.guildId}, startTime:${since}, limit:15) { data { ${body} } } ${linked.map((c, i) => `r${i}: report(code:${q(c)}) { ${body} }`).join('\n')} } }`, {}, 3);
+  const rd = d.reportData || {}, rows = new Map();
+  for (const r of [...((rd.g && rd.g.data) || []), ...Object.entries(rd).filter(([k]) => k !== 'g').map(([, v]) => v)]) if (r && r.endTime > since && !index.rejected.includes(r.code)) rows.set(r.code, r);
+  const list = [...rows.values()].sort((a, b) => a.startTime - b.startTime);
+  for (const r of list) {
+    const n = (r.fights || []).filter(f => f.encounterID > 0).length, known = index.reports.find(x => x.code === r.code);
+    if (n > (known ? known.seen ?? known.kills.length : 0)) await attempt('report ' + r.code, () => updateReport('forever.warcraftlogs.com', r.code));
+  }
+  // To der logger samme raid: kun den log, der startede først, beholder killet
+  const recent = index.reports.filter(r => r.start > since && !r.pug).sort((a, b) => a.start - b.start);
+  recent.forEach((r, i) => { r.kills = r.kills.filter(k => !recent.slice(0, i).some(o => o.kills.some(x => x.enc === k.enc && Math.abs(o.start + x.endTime - r.start - k.endTime) < 30e3))); });
+  const todo = recent.flatMap(r => r.kills.map(k => [r, k])).filter(([r, k]) => { const x = read(`fights/${r.code}-${k.id}.json`, {}); return !x.done || !read(`mech/${r.code}-${k.id}.json`, null); })
+    .sort((a, b) => b[0].start + b[1].endTime - a[0].start - a[1].endTime);
+  let n = 0;
+  try {
+    for (const [rep, fight] of todo) {
+      const res = await attempt(`${rep.code} ${fight.name}`, () => updateFight(rep, fight));
+      if (res) { n++; await updateMech([[rep, fight]]); }
+    }
+    if (n) { KIT = KIT || await attempt('simulator and analysis files', () => loadKit(OUT)); await updateDeep(todo.map(([r, k]) => [r, k, read(`fights/${r.code}-${k.id}.json`, { players: {} })])); }
+  } finally {
+    const logs = list.filter(r => Date.now() - r.endTime < ACTIVE_MS).map(r => ({ code: r.code, title: r.title }))
+      .filter(l => { const r = index.reports.find(x => x.code === l.code); return !r || r.kills.length || !r.seen; }); // en ekstra log af samme raid vises ikke
+    const changed = n > 0 || logs.map(l => l.code).join() !== (was.logs || []).map(l => l.code).join();
+    if (changed) { save(); write('live.json', { at: index.updated, logs }); fs.writeFileSync('changed.txt', '1'); }
+    if (raidTime() || logs.length) fs.writeFileSync('live.txt', '1');
+    console.log(`Live: ${logs.length} logs running, ${n} new kills` + (points ? `, ${Math.round(points.pointsSpentThisHour)} of ${points.limitPerHour} points` : ''));
+  }
+}
+
 // ---------- Kør ----------
 // FAST REGEL (ønsket af Topform 22/12-2026): de seneste logs hentes altid først, i alle trin. Nye trin skal følge samme orden.
 if (!WCL_ID || !WCL_SECRET) {
   console.log('No API key yet. Add the GitHub secrets WCL_ID and WCL_SECRET, then run this again.');
   console.log(`Logs found: ${(await findLogs()).size}`);
   save();
+} else if (LIVE) {
+  try { await liveRun(); }
+  catch (e) { if (raidTime() || isLive()) fs.writeFileSync('live.txt', '1'); if (!(e instanceof OutOfPoints)) throw e; console.log('Live:', e.message); } // prøver igen om lidt
 } else {
   try {
     KIT = await attempt('simulator and analysis files', () => loadKit(OUT));
@@ -650,6 +701,7 @@ if (!WCL_ID || !WCL_SECRET) {
     }
     for (const [rep, fight] of fights) await attempt('extras ' + fight.name, () => backfillExtras(rep, fight));
     await updateMech(fights);
+    if (raidTime() || isLive()) keep = RAID_KEEP; // sammenligninger må ikke bruge de point, aftenens kills skal bruge
     await updateDeep(fights);
     // Raids fra den seneste uge holdes opdateret mod de bedste. Ældre raids får det, de mangler, og røres så ikke mere
     const ageOf = (rep, ms) => (Date.now() - rep.start < NEW_MS ? ms : Infinity);
@@ -689,6 +741,7 @@ if (!WCL_ID || !WCL_SECRET) {
     fs.writeFileSync('more.txt', String(wait));
     status.next = Date.now() + wait * 1000;
   }
+  if (raidTime() || isLive()) fs.writeFileSync('live.txt', '1');
   index.progress = { at: Date.now(), ...status };
   save();
   if (points) console.log(`API points: ${Math.round(points.pointsSpentThisHour)} of ${points.limitPerHour}`);
