@@ -337,34 +337,52 @@ async function nextLoad(rep) {
   catch (e) { NX.err = /permission/i.test(e.message) ? 'perm' : e.message; }
 }
 // Rækkefølge: fase først (0 = hele kampen), derefter den rækkefølge raid lederen har valgt
-const nxOrd = x => x.ord || x.at, nxPhase = p => (p ? 'Phase ' + p : 'Whole fight');
-const nxItems = (rep, enc) => Object.entries((NX.data[nxTeam(rep)] || {})[enc] || {}).sort((a, b) => (a[1].ph || 0) - (b[1].ph || 0) || nxOrd(a[1]) - nxOrd(b[1]));
+const nxOrd = x => x.ord || x.at || 0;
+const nxSay = f => (f.size === 20 && BOSS_SAY[f.enc]) || { ph: [], say: [] };
+const nxPhase = (p, f, short) => { const n = f && nxSay(f).ph[p - 1]; return !p ? 'Whole fight' : 'Phase ' + p + (n && !short ? ' – ' + n : ''); };
+const nxStored = (rep, enc) => (NX.data[nxTeam(rep)] || {})[enc] || {};
+// Listen = de faste fakta om bossen (s1, s2 …) med raid ledernes rettelser lagt over, plus deres egne punkter
+const nxItems = (rep, f) => {
+  const own = nxStored(rep, f.enc), used = new Set(Object.values(own).map(x => x.text));
+  const facts = nxSay(f).say.map(([ph, text], i) => ['s' + (i + 1), { ph, text, ord: i + 1, ...own['s' + (i + 1)] }]).filter(([k, x]) => !x.hidden && (own[k] || !used.has(x.text)));
+  return [...facts, ...Object.entries(own).filter(([k, x]) => !/^s\d+$/.test(k) && x.text)].sort((a, b) => (a[1].ph || 0) - (b[1].ph || 0) || nxOrd(a[1]) - nxOrd(b[1]));
+};
 // Bosserne i den rækkefølge, holdet dræbte dem i raid-ugen (onsdag til onsdag), også når ugen er delt over to aftener
 const WEEK = 7 * 864e5, WEEK0 = Date.UTC(2026, 11, 9, 4);
 const nxGroups = l => [...new Set(l.map(([, x]) => x.ph || 0))].map(p => [p, l.filter(([, x]) => (x.ph || 0) === p)]);
 const inWeek = ({ f, rep }) => (((rep.start + f.startTime - WEEK0) % WEEK) + WEEK) % WEEK;
 const nxBosses = rep => [...rep.kills.map(f => ({ f, rep })), ...otherBosses(rep)].sort((a, b) => inWeek(a) - inWeek(b));
 const nxCur = all => all.find(x => x.f.enc === NX.enc) || all[0];
-const nxTabs = (all, cur, n = () => 0) => all.map(x => `<a href="#" class="chip ${x === cur ? 'on' : ''}" data-nxboss="${x.f.enc}">${esc(shortBoss(x.f.name))}${n(x) ? ` <b>${n(x)}</b>` : ''}</a>`).join('');
-const nxText = rep => nxBosses(rep).map(({ f }) => [f, nxItems(rep, f.enc)]).filter(([, l]) => l.length).map(([f, l]) => [`**${shortBoss(f.name)}**`, ...nxGroups(l).flatMap(([p, xs]) => [...(l.some(([, x]) => x.ph) ? [`__${nxPhase(p)}__`] : []), ...xs.map(([, x]) => '- ' + x.text)])].join('\n')).join('\n\n');
+const nxTabs = (all, cur) => all.map(x => `<a href="#" class="chip ${x === cur ? 'on' : ''}" data-nxboss="${x.f.enc}">${esc(shortBoss(x.f.name))}</a>`).join('');
+const nxBossText = (rep, f) => { const l = nxItems(rep, f); return l.length ? [`**${shortBoss(f.name)}**`, ...nxGroups(l).flatMap(([p, xs]) => [...(l.some(([, x]) => x.ph) ? [`__${nxPhase(p, f)}__`] : []), ...xs.map(([, x]) => '- ' + x.text)])].join('\n') : ''; };
+const nxText = (rep, enc) => nxBosses(rep).filter(x => !enc || x.f.enc === enc).map(({ f }) => nxBossText(rep, f)).filter(Boolean).join('\n\n');
 const nxEdit = (key, text) => `<li><form data-form="nxEdit" data-key="${esc(key)}" class="bp-edit"><textarea name="text" rows="3" maxlength="300" aria-label="Edit the text" required>${esc(text)}</textarea><div class="row" style="gap:8px"><span class="spacer"></span><button type="button" class="btn small ghost" data-nxedit="">Cancel</button><button class="btn small primary" type="submit">${key[0] === 't' ? 'Add' : 'Save'}</button></div></form></li>`;
 async function rlNext(rep) {
   const all = nxBosses(rep), cur = nxCur(all); if (!cur) return '';
-  NX.rep = rep; NX.cur = cur.f.enc;
+  NX.rep = rep; NX.cur = cur.f.enc; NX.f = cur.f;
   const [m, ref] = await Promise.all([getJson(`mech/${cur.rep.code}-${cur.f.id}.json`).catch(() => null), getJson(`mech/ref-${cur.f.enc}-${cur.f.size || 0}-${cur.f.diff || 0}.json`).catch(() => null)]);
-  const items = nxItems(rep, cur.f.enc), have = new Set(items.flatMap(([, x]) => [x.text, x.src]));
+  const say = nxSay(cur.f), items = nxItems(rep, cur.f), have = new Set(items.flatMap(([, x]) => [x.text, x.src]));
   const tips = planTips(cur.rep, cur.f, m && m.v === 1 ? m : null, ref && ref.v === 1 ? ref : null).filter(t => !have.has(t.slice(0, 300))); NX.tips = tips;
   const pen = (key, what) => `<button class="btn small ghost" data-nxedit="${esc(key)}" title="${what}" aria-label="${what}">✎</button>`;
   const line = ([id, x], i, g) => NX.edit === 'i:' + id ? nxEdit('i:' + id, x.text) : `<li><span class="nx-move"><button data-nxmove="-1" data-id="${esc(id)}" ${i ? '' : 'disabled'} title="Move up" aria-label="Move up">▲</button><button data-nxmove="1" data-id="${esc(id)}" ${i < g.length - 1 ? '' : 'disabled'} title="Move down" aria-label="Move down">▼</button></span>
-    <span class="nx-text">${esc(x.text)} <span class="muted small">${esc(x.by || '')}</span></span><select data-nxphase="${esc(id)}" aria-label="Phase">${[0, 1, 2, 3, 4, 5].map(p => `<option value="${p}" ${p === (x.ph || 0) ? 'selected' : ''}>${nxPhase(p)}</option>`).join('')}</select>${pen('i:' + id, 'Reword')}<button class="btn small ghost" data-nxdel="${esc(id)}" title="Remove" aria-label="Remove">✕</button></li>`;
-  const phased = items.some(([, x]) => x.ph);
-  const list = items.length ? nxGroups(items).map(([p, g]) => `${phased ? `<h5 class="nx-ph">${nxPhase(p)}</h5>` : ''}<ul class="nx-list">${g.map(line).join('')}</ul>`).join('') : '<p class="muted">Nothing written for this boss yet. Write your own, or add a suggestion.</p>';
-  return `<div class="card nx"><div class="row wrap" style="gap:8px;align-items:center"><h3 style="margin:0">What to say on each boss</h3><span class="spacer"></span><button class="btn small" data-nxcopy="1">📋 Copy all for Discord</button></div>
-    <p class="small muted" style="margin:6px 0 8px">Your talking points before each pull, in the order you killed the bosses. Pick a phase to sort the points, ▲▼ moves one within its phase, and ✎ rewords it. Only raid leaders see this, and each team has its own list.</p>
-    <div class="row wrap" style="gap:6px;margin-bottom:12px">${nxTabs(all, cur, x => nxItems(rep, x.f.enc).length)}</div>
-    ${NX.err ? `<p class="bad-txt">Could not load the list${NX.err === 'perm' ? ' – the bossPlans rule is missing in Firebase' : ': ' + esc(NX.err)}.</p>` : `<div class="nx-cols"><div><h4>${esc(shortBoss(cur.f.name))}</h4>${list}
-      <form data-form="nxAdd" class="nx-add"><input type="text" name="text" class="search" maxlength="300" placeholder="Write a point, e.g. “Second tank taunts after Charged Shot”" aria-label="New point" required><button class="btn small primary" type="submit">Add</button></form></div>
-      <div><h4>Suggestions from ${when(cur.rep.start)}</h4>${tips.length ? `<ul class="nx-tips">${tips.map((t, i) => NX.edit === 't:' + i ? nxEdit('t:' + i, t.slice(0, 300)) : `<li><button class="btn small" data-nxtip="${i}">+ Add</button> <span class="nx-text">${esc(t)}</span>${pen('t:' + i, 'Reword and add')}</li>`).join('')}</ul>` : `<p class="muted">${m && m.v === 1 ? 'No more suggestions for this boss.' : 'No numbers from the log for this kill yet.'}</p>`}</div></div>`}</div>`;
+    <span class="nx-text">${esc(x.text)} <span class="muted small">${esc(x.by || '')}</span></span><select data-nxphase="${esc(id)}" aria-label="Phase">${[0, 1, 2, 3, 4, 5].map(p => `<option value="${p}" ${p === (x.ph || 0) ? 'selected' : ''}>${nxPhase(p, null, true)}</option>`).join('')}</select>${pen('i:' + id, 'Reword')}<button class="btn small ghost" data-nxdel="${esc(id)}" title="Remove" aria-label="Remove">✕</button></li>`;
+  const phased = items.some(([, x]) => x.ph), gone = Object.entries(nxStored(rep, cur.f.enc)).filter(([, x]) => x.hidden).length;
+  const list = items.length ? nxGroups(items).map(([p, g]) => `${phased ? `<h5 class="nx-ph">${esc(nxPhase(p, cur.f))}</h5>` : ''}<ul class="nx-list">${g.map(line).join('')}</ul>`).join('') : '<p class="muted">Nothing written for this boss yet. Write your own, or add a point from the right.</p>';
+  // Højre side: jeres kill mod reference-killet (fx Unmuted), derefter hvad der bør gøres bedre
+  const ok = m && m.v === 1 ? m : null, r = ref && ref.v === 1 ? ref : null, plan = planOf(cur.rep, cur.f);
+  const went = x => x.int.reduce((a, y) => a + y.done, 0), dash = '<span class="muted">–</span>', dp = x => { const d = x && dispelTotal(x); return d == null ? dash : pct(d, 0); };
+  const cmp = ok ? `<table class="cmp nx-cmp"><thead><tr><th></th><th class="num">You</th><th class="num">${r ? `<a href="https://forever.warcraftlogs.com/reports/${esc(r.code)}?fight=${r.fight}" target="_blank" rel="noopener">${esc(r.guild || 'Fast guild')} ↗</a>` : 'Fast guild'}</th></tr></thead><tbody>
+      ${[['Kill time', x => clock(x.dur)], ['Deaths', x => x.dead.length], ['Debuffs dispelled', dp], ...(ok.int.length || (r && r.int.length) ? [['Casts not interrupted', went]] : [])].map(([t, fn]) => `<tr><td>${t}</td><td class="num"><b>${fn(ok)}</b></td><td class="num">${r ? fn(r) : dash}</td></tr>`).join('')}</tbody></table>
+      <p class="small muted" style="margin:4px 0 10px">Some bosses had less health when they killed them, so kill time is not always a fair comparison.</p>` : '';
+  const better = `<div class="nx-better"><h4>What went wrong, and what to do better <span class="muted">· ${when(cur.rep.start)}</span></h4>${cmp}${plan && plan.why ? `<p class="nx-why">${esc(plan.why)}</p>` : ''}
+      ${tips.length ? `<h5 class="nx-ph">Do better next time</h5><ul class="nx-tips">${tips.map((t, i) => NX.edit === 't:' + i ? nxEdit('t:' + i, t.slice(0, 300)) : `<li><button class="btn small" data-nxtip="${i}" title="Add to what you say">+ Add</button> <span class="nx-text">${esc(t)}</span>${pen('t:' + i, 'Reword and add')}</li>`).join('')}</ul>` : `<p class="muted">${ok ? 'Nothing more stands out on this kill.' : ''}</p>`}${ok ? '' : '<p class="muted">No numbers from the log for this kill, so there is nothing to compare yet.</p>'}</div>`;
+  return `<div class="card nx"><div class="row wrap" style="gap:8px;align-items:center"><h3 style="margin:0">What to say on each boss</h3><span class="spacer"></span><button class="btn small" data-nxcopy="${cur.f.enc}">📋 Copy this boss</button><button class="btn small ghost" data-nxcopy="all">Copy all</button></div>
+    <p class="small muted" style="margin:6px 0 8px">Left: the facts to say before the pull. Right: how your last kill went and how it compares. Only raid leaders see this, and each team has its own list.</p>
+    <div class="row wrap" style="gap:6px;margin-bottom:12px">${nxTabs(all, cur)}</div>
+    ${NX.err ? `<p class="bad-txt">Could not load your own points${NX.err === 'perm' ? ' – the bossPlans rule is missing in Firebase' : ': ' + esc(NX.err)}.</p>` : ''}<div class="nx-cols"><div><h4>Say this before the pull <span class="muted">· ${esc(shortBoss(cur.f.name))}</span></h4>${list}
+      <form data-form="nxAdd" class="nx-add"><input type="text" name="text" class="search" maxlength="300" placeholder="Write your own point" aria-label="New point" required><button class="btn small primary" type="submit">Add</button></form>
+      <p class="small muted" style="margin:8px 0 0">Pick a phase to sort a point, ▲▼ moves it, ✎ rewords it.${gone ? ` <a href="#" data-nxrestore="1">Bring back ${gone} removed</a>.` : ''}${say.slug ? ` Facts from <a href="https://umbralmarket.com/forever/guides/hyjal-summit/${say.slug}" target="_blank" rel="noopener">Umbral Market's guide ↗</a>, checked against a second guide on 25 December. Times are approximate and can change with hotfixes.` : ''}</p></div>
+      ${better}</div></div>`;
 }
 async function nxSave(id, v) {
   const rep = NX.rep, enc = NX.cur, t = nxTeam(rep);
@@ -377,19 +395,21 @@ async function nxSave(id, v) {
   } catch (e) { toast(/permission/i.test(e.message) ? 'Not allowed – only raid leaders can write here' : e.message); if (!NX.edit) route(); }
 }
 async function nxMove(id, dir) {
-  const rep = NX.rep, enc = NX.cur, items = nxItems(rep, enc), a = items.find(([k]) => k === id); if (!a) return;
+  const rep = NX.rep, enc = NX.cur, items = nxItems(rep, NX.f), a = items.find(([k]) => k === id); if (!a) return;
   const g = items.filter(([, x]) => (x.ph || 0) === (a[1].ph || 0)), i = g.indexOf(a), b = g[i + dir]; if (!b) return;
   const [oa, ob] = [nxOrd(b[1]), nxOrd(a[1])];
-  try { await nxRef(rep, enc).update({ [`${a[0]}/ord`]: oa, [`${b[0]}/ord`]: oa === ob ? ob - dir : ob }); a[1].ord = oa; b[1].ord = oa === ob ? ob - dir : ob; }
+  try { await nxRef(rep, enc).update({ [`${a[0]}/ord`]: oa, [`${b[0]}/ord`]: oa === ob ? ob - dir : ob });
+    const t = nxTeam(rep), all = (NX.data[t] = NX.data[t] || {}), own = (all[enc] = all[enc] || {}); own[a[0]] = { ...own[a[0]], ord: oa }; own[b[0]] = { ...own[b[0]], ord: oa === ob ? ob - dir : ob }; }
   catch (e) { toast(/permission/i.test(e.message) ? 'Not allowed – only raid leaders can write here' : e.message); }
   route();
 }
 document.addEventListener('change', e => {
   const id = e.target.dataset && e.target.dataset.nxphase; if (!id) return;
-  nxSave(id, { ...NX.data[nxTeam(NX.rep)][NX.cur][id], ph: +e.target.value, ord: Date.now() }); // sidst i den nye fase
+  nxSave(id, { ...nxOwn(id), ph: +e.target.value, ord: Date.now() }); // sidst i den nye fase
 });
+const nxOwn = id => nxStored(NX.rep, NX.cur)[id] || {}, nxMe = () => RL.user.displayName || RL.user.email.split('@')[0];
 // src = forslaget punktet kom fra, så det ikke foreslås igen, når teksten er skrevet om
-const nxNew = (text, src) => nxSave(null, { text: text.slice(0, 300), by: RL.user.displayName || RL.user.email.split('@')[0], at: Date.now(), ...(src ? { src: src.slice(0, 300) } : {}) });
+const nxNew = (text, src) => nxSave(null, { text: text.slice(0, 300), by: nxMe(), at: Date.now(), ...(src ? { src: src.slice(0, 300) } : {}) });
 document.addEventListener('click', async e => {
   const on = k => e.target.closest(`[data-nx${k}]`); let x;
   if ((x = on('boss'))) {
@@ -401,8 +421,9 @@ document.addEventListener('click', async e => {
   else if ((x = on('tip'))) { x.disabled = true; NX.edit = null; nxNew(NX.tips[+x.dataset.nxtip]); }
   else if ((x = on('edit'))) { NX.edit = x.dataset.nxedit || null; await route(); const t = document.querySelector('[data-form="nxEdit"] textarea'); if (t) { t.focus({ preventScroll: true }); t.setSelectionRange(t.value.length, t.value.length); } }
   else if ((x = on('move'))) nxMove(x.dataset.id, +x.dataset.nxmove);
-  else if ((x = on('del'))) nxSave(x.dataset.nxdel, null);
-  else if (on('copy')) { const t = nxText(NX.rep); if (!t) toast('Nothing to copy yet'); else navigator.clipboard.writeText(t).then(() => toast('Copied – paste it in Discord')); }
+  else if ((x = on('del'))) { const id = x.dataset.nxdel; nxSave(id, /^s\d+$/.test(id) ? { hidden: true } : null); } // faste fakta skjules, så de kan hentes tilbage
+  else if (on('restore')) { e.preventDefault(); for (const [k, v] of Object.entries(nxStored(NX.rep, NX.cur))) if (v.hidden) await nxSave(k, null); }
+  else if ((x = on('copy'))) { const t = nxText(NX.rep, +x.dataset.nxcopy || 0); if (!t) toast('Nothing to copy yet'); else navigator.clipboard.writeText(t).then(() => toast(t.length > 2000 ? 'Copied – too long for one Discord message, so paste it in parts or copy one boss at a time' : 'Copied – paste it in Discord')); }
 });
 document.addEventListener('keydown', e => {
   const f = e.target.closest && e.target.closest('[data-form="nxEdit"]'); if (!f) return;
@@ -413,5 +434,5 @@ document.addEventListener('submit', e => {
   e.preventDefault(); const t = new FormData(f).get('text').replace(/\s+/g, ' ').trim(); if (!t) return;
   if (f.dataset.form === 'nxAdd') return void nxNew(t);
   const [k, id] = [f.dataset.key[0], f.dataset.key.slice(2)];
-  if (k === 't') nxNew(t, NX.tips[+id]); else nxSave(id, { ...NX.data[nxTeam(NX.rep)][NX.cur][id], text: t });
+  if (k === 't') nxNew(t, NX.tips[+id]); else nxSave(id, { ...nxOwn(id), text: t, by: nxMe(), at: nxOwn(id).at || Date.now() });
 });

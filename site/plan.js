@@ -171,13 +171,15 @@ function otherBosses(rep) {
   }
   return out;
 }
-// Forslag til næste raid: planens råd plus det, tallene i loggen viser (bruges på Raid Leader-siden)
+// Hvad gik galt, og hvad kan gøres bedre: planens ændring plus det, tallene i loggen viser (højre side på Raid Leader-siden)
 function planTips(rep, f, m, ref) {
-  const plan = planOf(rep, f), out = plan ? [...plan.do] : [], vs = ref && ref.guild ? ref.guild : 'the fast guild';
-  if (!m) return out;
+  const plan = planOf(rep, f), out = plan && plan.prio ? [plan.short + '.'] : [], vs = ref && ref.guild ? ref.guild : 'the fast guild';
   const players = Object.entries(rep.chars).filter(([, c]) => c.k[f.id]).map(([name, c]) => ({ name, cls: c.cls, role: /guardian|feral|protection/i.test(c.k[f.id].spec || '') ? 'tanks' : c.k[f.id].role }));
   const nm = n => { const w = n.split(' '); return w.length === 2 && w[0] === w[1] ? w[0] : n; };
+  if (plan) for (const [ns, t] of plan.jobs) { const l = ns.filter(n => players.some(p => p.name === n)); if (l.length) out.push(`${l.map(nm).join(', ')}: ${t}.`); }
+  if (!m) return out;
   for (const r of dispelRows(m, ref, players)) {
+    if (r.b && r.a.wait != null && r.b.wait != null && r.a.wait - r.b.wait >= 2) out.push(`Remove ${r.name} faster: it stayed on for ${fmt1(r.a.wait)} seconds, ${vs} ${fmt1(r.b.wait)}.`);
     if (r.a.up - r.a.n < 3 || (r.ref == null ? ref || r.pct >= 0.6 : r.pct >= r.ref - 0.1)) continue;
     out.push(`Dispel more ${r.name}: ${pct(r.pct, 0)} removed last time${r.ref != null ? `, ${vs} ${pct(r.ref, 0)}` : ''}.${r.idle.length ? ` ${r.idle.slice(0, 4).map(p => nm(p.name)).join(', ')} can help.` : ''}`);
   }
@@ -185,6 +187,7 @@ function planTips(rep, f, m, ref) {
     const b = ref && (ref.hits || []).find(y => y.name === x.name), a = x.n / m.dur * 60, c = b ? b.n / ref.dur * 60 : 0;
     if (ref && x.n >= 5 && a > c * 1.5 && a - c >= 1.5) out.push(`Fewer hits from ${x.name}: ${fmt1(a)} a minute, ${vs} ${fmt1(c)}. Most: ${Object.entries(x.who).sort((p, q) => q[1][0] - p[1][0]).slice(0, 3).map(([n]) => nm(n)).join(', ')}.`);
   }
+  for (const x of m.int) if (x.done) out.push(`Interrupt every ${x.name}: ${x.done} of ${x.done + x.n} went off.`);
   const by = {}; for (const d of m.dead) if (d.by) by[d.by] = (by[d.by] || 0) + 1;
   for (const [n, k] of byCount(by)) if (k > 1) out.push(`${k} deaths to ${n}: ${m.dead.filter(d => d.by === n).slice(0, 4).map(d => `${nm(d.n)} ${clock(d.t)}`).join(', ')}${k > 4 ? ` and ${k - 4} more` : ''}.`);
   return out;

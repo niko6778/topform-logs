@@ -646,6 +646,9 @@ nav.tabs a.on { background: var(--info-bg); box-shadow: inset 0 -2px 0 var(--acc
 .nx-move button:disabled { opacity: .25; cursor: default; }
 .nx li select { flex: none; background: var(--bg); color: var(--text); border: 1px solid var(--line-2); border-radius: 6px; padding: 3px 4px; font: inherit; font-size: 12px; }
 .nx-ph { margin: 10px 0 4px; color: var(--text); }
+.nx-cmp { width: auto; min-width: 60%; }
+.nx-why { margin: 0 0 10px; line-height: 1.5; }
+.nx-cols h4 .muted { font-weight: 400; text-transform: none; letter-spacing: 0; }
 .nx li .btn.ghost { padding: 2px 8px; }
 .nx li form { flex: 1; }
 .nx li textarea { min-height: 0; height: 76px; }
