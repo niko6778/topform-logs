@@ -332,7 +332,7 @@ const BOSS_DEBUFF_RE = /curse of|sunder armor|expose armor|faerie fire|hunter's 
 // Holdt en anden i raidet den oppe? raid = de andre spilleres opsummeringer fra samme kamp
 function keptUpBy(raid, name) {
   for (const s of raid || []) {
-    if (s.debuffs) { const d = s.debuffs.find(x => x.name === name); if (d && d.uptime >= 0.4) return { up: d.uptime }; }
+    if (s.debuffs && s.debuffs.length) { const d = s.debuffs.find(x => x.name === name); if (d && d.uptime >= 0.4) return { up: d.uptime }; }
     else if ((s.casts || []).some(c => c.name === name && c.count > 0)) return { casts: true };
   }
   return null;

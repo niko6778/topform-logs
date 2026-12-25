@@ -51,8 +51,9 @@ const RL_DUTIES = [
 ];
 const dutyFits = (x, p) => (Array.isArray(x.cls) ? x.cls.includes(p.cls) : p.cls === x.cls) && (!x.spec || p.spec === x.spec);
 // Oppetid: målt (debuff-tabellen) eller anslået ud fra hvornår den blev castet og hvor længe den varer
-function dutyUptime(x, ps, lenMs) {
-  const measured = ps.filter(([, p]) => p.s.debuffs);
+function dutyUptime(x, ps, lenMs, deb) {
+  // Tom liste hos alle = Warcraft Logs gav ingen data. Det er ikke det samme som 0 %
+  const measured = ps.filter(([, p]) => p.s.debuffs && p.s.debuffs.length);
   if (measured.length) {
     let up = 0; const who = [];
     for (const [n, p] of measured) { const d = p.s.debuffs.filter(a => x.re.test(a.name)).reduce((a, b) => Math.max(a, b.uptime), 0); if (d > 0) { who.push(n); up = Math.max(up, d); } }
@@ -73,6 +74,12 @@ function dutyUptime(x, ps, lenMs) {
   spans.sort((a, b) => a[0] - b[0]);
   let cov = 0, end = 0;
   for (const [s, e] of spans) { if (e > end) { cov += e - Math.max(s, end); end = e; } }
+  // Hele raidets debuffs fra deep/: rigtig oppetid. Hvem der lagde den, ses på deres casts
+  if (deb && deb.length) {
+    const up = deb.filter(a => x.re.test(a.name)).reduce((a, b) => Math.max(a, b.uptime), 0);
+    if (up > 0 && !who.length) who.push(...ps.filter(([, p]) => x.cls && dutyFits(x, p)).map(([n]) => n));
+    return { up, who: up > 0 ? who : [], measured: true };
+  }
   return { up: lenMs ? cov / lenMs : 0, who, measured: false };
 }
 
@@ -89,15 +96,15 @@ async function viewRL(h) {
   const rep = raids.find(r => r.code === h.get('r')) || raids[0]; RL.rep = rep;
   const picker = `<div class="row wrap" style="gap:6px;margin-bottom:12px">${raids.slice(0, 12).map(r => `<a class="chip ${r === rep ? 'on' : ''}" href="${link({ rl: 1, r: r.code })}">${esc((r.team && r.team.name) || (typeof r.team === 'string' ? r.team : ''))} ${esc(r.zone || r.title)} <span class="muted small">${when(r.start)}</span></a>`).join('')}
     <span class="spacer"></span><span class="small muted">${esc(RL.user.email)} · <a href="#" data-act="rlSignOut">sign out</a></span></div>`;
-  const fights = (await Promise.all(rep.kills.map(f => getJson(`fights/${rep.code}-${f.id}.json`).then(d => (d ? { f, d } : null))))).filter(Boolean);
+  const fights = (await Promise.all(rep.kills.map(f => Promise.all([getJson(`fights/${rep.code}-${f.id}.json`), getJson(`deep/${rep.code}-${f.id}.json`).catch(() => null)]).then(([d, deep]) => (d ? { f, d: { ...d, deb: deep && deep.deb } } : null))))).filter(Boolean);
   if (!fights.length) return head + picker + '<div class="card"><p class="empty">This raid is not analysed yet.</p></div>';
   // Hvilke curses bruger verdens bedste warlocks på de samme bosser? (fra class guides / world top)
   const lockTops = {};
   await Promise.all(fights.map(async ({ f, d }) => { const specs = [...new Set(Object.values(d.players).filter(p => p.cls === 'Warlock').map(p => p.spec))];
     lockTops[f.id] = (await Promise.all(specs.map(spec => getJson(`tops/${topKey(f, { cls: 'Warlock', spec, role: 'dps' })}.json`).catch(() => null)))).flatMap(x => (x && x.tops) || []); }));
   const curses = curseRows(fights, lockTops);
-  await bossNotesLoad(fights);
-  return head + picker + rlBossPlan(fights, curses, h) + rlSummary(fights) + rlPlayers(fights) + rlDuties(fights, curses);
+  await Promise.all([bossNotesLoad(fights), nextLoad(rep)]);
+  return head + picker + rlBossPlan(fights, curses, h) + await rlNext(rep) + rlSummary(fights) + rlPlayers(fights) + rlDuties(fights, curses);
 }
 
 // Pr. spiller over alle kills i raidet
@@ -173,7 +180,7 @@ function rlDutyStatus(fights) {
     for (const x of RL_DUTIES) {
       const can = ps.filter(([, p]) => dutyFits(x, p));
       if (can.length < (x.min || 1)) continue; // ingen (eller for få) i raidet kan lægge den – fx Judgement of Light kræver 2 paladins
-      const u = dutyUptime(x, ps, lenMs);
+      const u = dutyUptime(x, ps, lenMs, d.deb);
       if (x.passive && !u.measured) { out.push({ boss: f.name, x, name: x.name, ...u, can: can.map(([n]) => n), status: 'unknown' }); continue; } // talent, castes ikke
       out.push({ boss: f.name, x, name: x.name, ...u, can: can.map(([n]) => n), status: !u.who.length ? 'missing' : u.up >= x.target ? 'ok' : u.up >= x.target * 0.7 ? 'low' : 'bad' });
     }
@@ -185,8 +192,8 @@ function rlDuties(fights, curses = []) {
   if (!st.length) return '';
   const duties = RL_DUTIES.filter(x => st.some(s => s.x === x)), bosses = [...new Set(st.map(s => s.boss))];
   const measured = st.some(s => s.measured);
-  const cell = s => !s ? '<td class="muted">–</td>' : s.status === 'unknown' ? `<td class="muted small" title="Comes from a talent, not a cast, so it can't be estimated – measured uptime is collected from the next raids on">measured soon</td>` : `<td class="${s.status === 'ok' ? 'ok-txt' : s.status === 'low' ? 'warn-txt' : 'bad-txt'}" title="${esc(s.who.length ? 'Applied by ' + s.who.join(', ') : 'Could be applied by ' + s.can.join(', '))}">${s.who.length ? `<b>${pct(s.up, 0)}</b>` : 'nobody'}</td>`;
-  return `<div class="card table-wrap"><h3>Boss debuffs</h3>${how(measured ? 'exact' : 'est', measured ? 'Measured uptime on enemies from Warcraft Logs.' : 'Uptime is estimated from when it was cast and how long it lasts (measured uptime is collected from the next raids on). Only debuffs someone in the raid can apply are shown – e.g. Shadow Weaving only with a Shadow priest.')}
+  const cell = s => !s ? '<td class="muted">–</td>' : s.status === 'unknown' ? `<td class="muted small" title="Comes from a talent, not a cast, so it can't be estimated, and Warcraft Logs gave no measured uptime for this raid">no data</td>` : `<td class="${s.status === 'ok' ? 'ok-txt' : s.status === 'low' ? 'warn-txt' : 'bad-txt'}" title="${esc(s.who.length ? 'Applied by ' + s.who.join(', ') : 'Could be applied by ' + s.can.join(', '))}">${s.who.length ? `<b>${pct(s.up, 0)}</b>` : 'nobody'}</td>`;
+  return `<div class="card table-wrap"><h3>Boss debuffs</h3>${how(measured ? 'exact' : 'est', measured ? 'Measured uptime on enemies from Warcraft Logs.' : 'Uptime is estimated from when it was cast and how long it lasts – Warcraft Logs gave no measured uptime for this raid. Only debuffs someone in the raid can apply are shown – e.g. Shadow Weaving only with a Shadow priest.')}
     <table class="cmp duties"><thead><tr><th>Debuff</th><th>Aim for</th>${bosses.map(b => `<th>${esc(shortBoss(b))}</th>`).join('')}</tr></thead><tbody>
     ${duties.map(x => `<tr><td><span class="duty" tabindex="0"><b>${esc(x.name)}</b> <span class="muted small">${esc([].concat(x.cls).join('/'))}${x.spec ? ' (' + esc(x.spec) + ')' : ''}</span> <span class="info">i</span><span class="tip">${esc(x.what)}</span></span></td><td class="muted">${pct(x.target, 0)}+</td>${bosses.map(b => cell(st.find(s => s.x === x && s.boss === b))).join('')}</tr>`).join('')}
     ${curses.length ? `<tr><td><span class="duty" tabindex="0"><b>Curse</b> <span class="muted small">Warlock</span> <span class="info">i</span><span class="tip">One curse per warlock on the boss. Recklessness: more damage from melee and hunters. Elements: more fire, frost and arcane damage. Shadow: more shadow and arcane damage. Red = the curse used is not the best pick for this raid; the arrow shows the better one.</span></span></td><td class="muted">90%+</td>${bosses.map(b => curseCell(curses.find(c => c.boss === b))).join('')}</tr>` : ''}</tbody></table>
@@ -226,7 +233,7 @@ function curseRows(fights, lockTops) {
     const locks = ps.filter(([, p]) => p.cls === 'Warlock').length;
     if (!locks) return null;
     const lenMs = f.endTime - f.startTime;
-    const used = CURSES.map(([name, re, dur]) => ({ name, ...dutyUptime({ re, dur }, ps, lenMs) })).filter(c => c.who.length).sort((a, b) => b.up - a.up);
+    const used = CURSES.map(([name, re, dur]) => ({ name, ...dutyUptime({ re, dur, cls: 'Warlock' }, ps, lenMs, d.deb) })).filter(c => c.who.length).sort((a, b) => b.up - a.up);
     const dmg = {}; let all = 0;
     for (const [, p] of ps) { const c = curseFor(p); if (c) { dmg[c] = (dmg[c] || 0) + (p.s.total || 0); all += p.s.total || 0; } }
     const tops = lockTops[f.id] || [];
@@ -308,4 +315,64 @@ document.addEventListener('submit', async e => {
   const enc = f.dataset.enc, text = new FormData(f).get('text').trim();
   try { const v = text ? { text, by: RL.user.displayName || RL.user.email.split('@')[0], at: Date.now() } : null; await firebase.database().ref('bossPlans/' + enc).set(v); BP.notes[enc] = v; BP.edit = null; route(); }
   catch (err) { toast(/permission/i.test(err.message) ? 'Not allowed – the bossPlans rule is missing in Firebase' : err.message); }
+});
+
+// ---------- Improvements for next raid: egne punkter pr. boss og hold, med forslag fra loggen ----------
+// Gemmes i Firebase under /bossPlans/next/<hold>/<boss> (samme regel som Boss plan: kun ejeren og raid leaders)
+const NX = { data: {}, enc: null, err: '' };
+// Et 40-mands raid med 20-mands bosser hører til det 20-mands hold, de fleste kommer fra – så hold A har én liste
+const nxTeam = rep => {
+  let t = rep.team; const names = Object.keys(rep.chars || {}), n = x => names.filter(y => x.roster.has(y)).length;
+  if (t && t.cap === 40 && rep.kills.some(f => f.size === 20)) { const near = TEAMS.filter(x => x.cap === 20 && !x.pug).sort((a, b) => n(b) - n(a))[0]; if (near) t = near; }
+  return String((t && t.name) || 'other').replace(/[^\w-]+/g, '_');
+};
+const nxRef = (rep, enc, id) => firebase.database().ref(['bossPlans/next', nxTeam(rep), enc, id].filter(Boolean).join('/'));
+async function nextLoad(rep) {
+  const t = nxTeam(rep); if (NX.data[t]) return;
+  try { NX.data[t] = (await firebase.database().ref('bossPlans/next/' + t).once('value')).val() || {}; NX.err = ''; }
+  catch (e) { NX.err = /permission/i.test(e.message) ? 'perm' : e.message; }
+}
+const nxItems = (rep, enc) => Object.entries((NX.data[nxTeam(rep)] || {})[enc] || {}).sort((a, b) => !!a[1].done - !!b[1].done || a[1].at - b[1].at);
+const nxBosses = rep => [...rep.kills.map(f => ({ f, rep })), ...otherBosses(rep)];
+const nxText = rep => nxBosses(rep).map(({ f }) => [f, nxItems(rep, f.enc).filter(([, x]) => !x.done)]).filter(([, l]) => l.length).map(([f, l]) => [`**${shortBoss(f.name)}**`, ...l.map(([, x]) => '- ' + x.text)].join('\n')).join('\n\n');
+async function rlNext(rep) {
+  const all = nxBosses(rep), cur = all.find(x => x.f.enc === NX.enc) || all[0]; if (!cur) return '';
+  NX.rep = rep; NX.cur = cur.f.enc;
+  const [m, ref] = await Promise.all([getJson(`mech/${cur.rep.code}-${cur.f.id}.json`).catch(() => null), getJson(`mech/ref-${cur.f.enc}-${cur.f.size || 0}-${cur.f.diff || 0}.json`).catch(() => null)]);
+  const items = nxItems(rep, cur.f.enc), have = new Set(items.map(([, x]) => x.text));
+  const tips = planTips(cur.rep, cur.f, m && m.v === 1 ? m : null, ref && ref.v === 1 ? ref : null).filter(t => !have.has(t)); NX.tips = tips;
+  const tab = x => { const n = nxItems(rep, x.f.enc).filter(([, y]) => !y.done).length; return `<a href="#" class="chip ${x === cur ? 'on' : ''}" data-nxboss="${x.f.enc}">${esc(shortBoss(x.f.name))}${n ? ` <b>${n}</b>` : ''}</a>`; };
+  const list = items.length ? `<ul class="nx-list">${items.map(([id, x]) => `<li class="${x.done ? 'done' : ''}"><label><input type="checkbox" data-nxdone="${esc(id)}" ${x.done ? 'checked' : ''}> <span>${esc(x.text)}</span></label><span class="muted small">${esc(x.by || '')}</span><button class="btn small ghost" data-nxdel="${esc(id)}" title="Remove" aria-label="Remove">✕</button></li>`).join('')}</ul>` : '<p class="muted">Nothing written for this boss yet. Write your own, or add a suggestion.</p>';
+  return `<div class="card nx"><div class="row wrap" style="gap:8px;align-items:center"><h3 style="margin:0">Improvements for next raid</h3><span class="spacer"></span><button class="btn small" data-nxcopy="1">📋 Copy all for Discord</button></div>
+    <p class="small muted" style="margin:6px 0 8px">Pick a boss and write what to do better. Tick a point off when the raid has it under control. Only raid leaders see this, and each team has its own list.</p>
+    <div class="row wrap" style="gap:6px;margin-bottom:12px">${all.map(tab).join('')}</div>
+    ${NX.err ? `<p class="bad-txt">Could not load the list${NX.err === 'perm' ? ' – the bossPlans rule is missing in Firebase' : ': ' + esc(NX.err)}.</p>` : `<div class="nx-cols"><div><h4>${esc(shortBoss(cur.f.name))}</h4>${list}
+      <form data-form="nxAdd" class="nx-add"><input type="text" name="text" class="search" maxlength="300" placeholder="Write an improvement, e.g. “Second tank taunts after Charged Shot”" aria-label="New improvement" required><button class="btn small primary" type="submit">Add</button></form></div>
+      <div><h4>Suggestions from ${when(cur.rep.start)}</h4>${tips.length ? `<ul class="nx-tips">${tips.map((t, i) => `<li><button class="btn small" data-nxtip="${i}">+ Add</button> <span>${esc(t)}</span></li>`).join('')}</ul>` : `<p class="muted">${m && m.v === 1 ? 'No more suggestions for this boss.' : 'No numbers from the log for this kill yet.'}</p>`}</div></div>`}</div>`;
+}
+async function nxSave(id, v) {
+  const rep = NX.rep, enc = NX.cur, t = nxTeam(rep);
+  try {
+    const ref = id ? nxRef(rep, enc, id) : nxRef(rep, enc).push();
+    await ref.set(v);
+    const b = (NX.data[t] = NX.data[t] || {})[enc] = (NX.data[t] || {})[enc] || {};
+    if (v) b[ref.key] = v; else delete b[ref.key];
+    route();
+  } catch (e) { toast(/permission/i.test(e.message) ? 'Not allowed – only raid leaders can write here' : e.message); route(); }
+}
+const nxNew = text => nxSave(null, { text: text.slice(0, 300), by: RL.user.displayName || RL.user.email.split('@')[0], at: Date.now(), done: false });
+document.addEventListener('click', e => {
+  const on = k => e.target.closest(`[data-nx${k}]`); let x;
+  if ((x = on('boss'))) { e.preventDefault(); NX.enc = +x.dataset.nxboss; route(); }
+  else if ((x = on('tip'))) { x.disabled = true; nxNew(NX.tips[+x.dataset.nxtip]); }
+  else if ((x = on('del'))) nxSave(x.dataset.nxdel, null);
+  else if (on('copy')) { const t = nxText(NX.rep); if (!t) toast('Nothing to copy yet'); else navigator.clipboard.writeText(t).then(() => toast('Copied – paste it in Discord')); }
+});
+document.addEventListener('change', e => {
+  const id = e.target.dataset && e.target.dataset.nxdone; if (!id) return;
+  nxSave(id, { ...NX.data[nxTeam(NX.rep)][NX.cur][id], done: e.target.checked });
+});
+document.addEventListener('submit', e => {
+  const f = e.target.closest('[data-form="nxAdd"]'); if (!f) return;
+  e.preventDefault(); const t = new FormData(f).get('text').trim(); if (t) nxNew(t);
 });

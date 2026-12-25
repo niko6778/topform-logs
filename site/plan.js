@@ -30,7 +30,7 @@ const BOSS_PLAN = {
     calls: [], watch: { Malignancy: 'Poison. Remove it fast.', 'Chain Lightning': '', 'Savage Slam': '', Detonate: '' } },
   3339: { prio: 5, short: 'Run out with Arcane Bloom, and keep damage up from 1:20',
     why: 'The biggest loss was 1:20–1:30, with 54 casts against their 102. Then Arcane Bloom hit 12 of you at 1:32.',
-    do: ['If you get Arcane Bloom, run 10 yards away and get dispelled there.', 'Step out of Basaltus\' line on Boulder Toss.', 'Same order as now: Vaelorian → Basaltus → Astraea, then the same round again. 15–17 on the active boss.'],
+    do: ['If you get Arcane Bloom, run 10 yards away and get dispelled there.', 'Step out of Basaltus\' line on Boulder Toss.', 'Kill order: Vaelorian → Basaltus → Astraea, then the same round again. 15–17 on the active boss.'],
     tanks: '2', jobs: [], calls: [['About 1:20', 'Arcane Bloom: run out. Boulder: move']],
     watch: { 'Arcane Bloom': 'Run 10 yards away with it.', 'Boulder Toss': 'Step out of the line.', Glaive: '' } },
   3341: { prio: 6, short: 'Stay and keep hitting through Lunar Cascade at 1:05',
@@ -40,7 +40,7 @@ const BOSS_PLAN = {
     watch: { Starfall: 'Stand still during the cast, then move.', 'Lunar Venting': '', 'Umbral Venting': '', 'Collapsing Star': '' } },
   3346: { prio: 7, short: 'Marked players spread 6 yards apart along the back wall',
     why: 'Three died in the same moment at 2:37. Each Fractured Soul takes 30% of your health, and those three stood in four at once. That kills from full health. It also took 5.8 seconds to remove Tortured Mind, against 2.8. Haunt came four times for you and twice for them, because their kill was a minute shorter.',
-    do: ['Marked players run to the back wall and stand 6 yards apart. Never more than two on one spot. The last wave marks 10 players.', 'Everyone else stays away from the back wall.', 'Mages and druids remove Tortured Mind (curse) at once.', 'Keep interrupting every Shriek. You stopped all six.', 'Melee step back 8 yards when Soul Tether starts.'],
+    do: ['Marked players run to the back wall and stand 6 yards apart. Never more than two on one spot. The last wave marks 10 players.', 'Everyone else stays away from the back wall.', 'Mages and druids remove Tortured Mind (curse) at once.', 'Interrupt every Shriek in a fixed order.', 'Melee step back 8 yards when Soul Tether starts.'],
     tanks: '1, with a second one ready to taunt', jobs: [[['Rathenau Forever', 'Low Rida', 'Mink Mink', 'Maklin Pewpew'], 'remove Tortured Mind (curse)']],
     calls: [['0:48, 1:44, 2:32 (Soul Tether)', 'Marked to the back wall, 6 yards apart']],
     watch: { 'Fractured Soul': 'One hit is 30% of your health. Stand 6 yards from the other marked players.', 'Shadow Vent': 'Leave the puddle.', 'Shrouding Bolt': '', 'Aura of Fear': 'Step 8 yards back.' } },
@@ -63,15 +63,25 @@ const BOSS_PLAN = {
     why: 'You used three tanks, Unmuted two.', do: ['The second tank gathers the Treants at the boss, and the raid kills them there.', 'Heaven\'s Wrath: marked players run to the edge, 10 yards from everyone.', 'Dispel all five Entangling Roots at once (magic).'],
     tanks: '2 (you used 3)', jobs: [[['Kado Kado'], 'play dps here']], calls: [],
     watch: { 'Heaven\'s Wrath': 'Run to the edge, 10 yards from everyone.', 'Wild Slash': 'Only the tank stands in front.' } },
-  3338: { prio: 0, short: 'Works well. Kill the Horror faster to spare the healers',
+  3338: { prio: 0, short: 'Works well. Kill the Horror faster to spare the healers', alt: 'Everyone kills the Horror at once',
     why: 'No deaths, and 5 seconds faster than Unmuted. The healers worked much harder though: Writhing Agony did 317k damage to you and 88k to them.',
     do: ['Everyone swaps to the Mist-Forgotten Horror at once. Writhing Agony lasts as long as it lives.'],
     tanks: '2', jobs: [], calls: [], watch: { 'Writhing Agony': 'Lasts while the Horror lives. Kill it faster.', 'Gruesome Wail': 'Group heals.' } },
-  3347: { prio: 0, short: 'Works well. Keep your strategy',
+  3347: { prio: 0, short: 'Works well. Keep your strategy', alt: 'Leave Hurricane at once and interrupt every Tranquility',
     why: 'No deaths, and 10 seconds faster than Unmuted. Hurricane did a third of the damage it did to them.',
-    do: ['Keep three tanks, and keep leaving Hurricane at once.', 'Remove Mass Insect Swarm (poison) and Moonfire (magic).', 'Interrupt every Tranquility.'],
+    do: ['Three tanks, and everyone leaves Hurricane at once.', 'Remove Mass Insect Swarm (poison) and Moonfire (magic).', 'Interrupt every Tranquility.'],
     tanks: '3, as now', jobs: [], calls: [], watch: { Hurricane: 'Walk out at once.', Moonfire: 'Magic. Dispel it.', Sunfire: '' } },
 };
+
+// Planens tal og "you used 3" gælder hold A. Et andet hold får kun rådene, ikke hvad hold A gjorde
+const PLAN_REPORTS = ['mLpWqwNKH8tCkn13', 'nkqN1WtrFMKRZL4a'];
+const inFight = (rep, f) => Object.keys(rep.chars).filter(n => rep.chars[n].k[f.id]); // et 40-mands log kan have begge hold med
+function planOf(rep, f) {
+  const p = f.size === 20 ? BOSS_PLAN[f.enc] : null; if (!p) return null;
+  const names = inFight(rep, f), src = IDX.reports.find(r => r.code === PLAN_REPORTS[1]);
+  const ours = !!src && names.filter(n => src.chars[n]).length >= names.length / 2;
+  return ours ? { ...p, ours } : { ...p, ours, short: p.alt || p.short, tanks: p.tanks.replace(/ \(you used \d\)|, as now/g, ''), why: '' };
+}
 
 // Hvem kan fjerne hvad. Typen læses af de spells, der blev brugt til at fjerne den
 const DISPEL_CAN = { poison: ['Druid', 'Paladin', 'Shaman'], magic: ['Priest', 'Paladin'], disease: ['Priest', 'Paladin', 'Shaman'], curse: ['Mage', 'Druid'] };
@@ -101,27 +111,26 @@ function dispelRows(m, ref, players) {
 const dispelTotal = m => { const l = m.disp.filter(x => x.n > 1), up = l.reduce((a, x) => a + x.up, 0); return up ? l.reduce((a, x) => a + x.n, 0) / up : null; };
 
 function planOverview(rep, mechs, cur, others) {
-  const planOf = f => (f.size === 20 ? BOSS_PLAN[f.enc] : null);
   const rank = p => (p ? p.prio || 90 : 95);
-  const rows = [...rep.kills.map(f => ({ f, rep, m: mechs.get(f.id), plan: planOf(f) })), ...others].sort((a, b) => rank(a.plan) - rank(b.plan));
+  const rows = [...rep.kills.map(f => ({ f, rep, m: mechs.get(f.id), plan: planOf(rep, f) })), ...others].sort((a, b) => rank(a.plan) - rank(b.plan));
   return `<div class="table-wrap"><table class="plan-over"><thead><tr><th>Boss</th><th>Change next time</th><th class="num">Dispelled</th><th class="num">Deaths</th></tr></thead><tbody>
     ${rows.map(({ f, m, plan, rep: from }) => { const d = m && dispelTotal(m);
       return `<tr class="${from === rep && f.id === cur ? 'on' : ''}" ${from === rep ? `data-mboss="${f.id}"` : ''}><td><a href="${link({ r: from.code, b: f.id })}">${esc(shortBoss(f.name))}</a>${from === rep ? '' : `<div class="muted small">${when(from.start)} ↗</div>`}</td>
-        <td>${plan ? (plan.prio ? '' : '<span class="pill ok">keep</span> ') + esc(plan.short) : '<span class="muted">Numbers only, no written plan yet</span>'}</td>
+        <td>${plan ? (plan.prio || !plan.ours ? '' : '<span class="pill ok">keep</span> ') + esc(plan.short) : '<span class="muted">Numbers only, no written plan yet</span>'}</td>
         <td class="num">${d == null ? '<span class="muted">–</span>' : `<b class="${d < 0.6 ? 'bad-txt' : ''}">${pct(d, 0)}</b>`}</td>
         <td class="num">${m ? (m.dead.length ? `<b class="bad-txt">${m.dead.length}</b>` : '0') : '<span class="muted">–</span>'}</td></tr>`; }).join('')}</tbody></table></div>`;
 }
 
 function planBoss(rep, f, m, ref) {
-  const plan = f.size === 20 ? BOSS_PLAN[f.enc] : null;
+  const plan = planOf(rep, f);
   const players = Object.entries(rep.chars).filter(([, c]) => c.k[f.id]).map(([name, c]) => ({ name, cls: c.cls, role: /guardian|feral|protection/i.test(c.k[f.id].spec || "") ? "tanks" : c.k[f.id].role }));
   const here = n => players.some(p => p.name === n), refName = ref && ref.guild ? esc(ref.guild) : 'Fast guild';
   const jobs = plan ? plan.jobs.map(([ns, t]) => [ns.filter(here), t]).filter(([ns]) => ns.length) : [];
   let h = `<div class="plan-head"><h4>${esc(f.name)}</h4>${plan && plan.tanks ? `<span class="pill info">Tanks: ${esc(plan.tanks)}</span>` : ''}</div>`;
-  if (plan) h += `<div class="plan-cols"><div><h5>${plan.prio ? 'Do this' : 'Keep doing this'}</h5><ol>${plan.do.map(x => `<li>${esc(x)}</li>`).join('')}</ol></div>
+  if (plan) h += `<div class="plan-cols"><div><h5>${plan.prio || !plan.ours ? 'Do this' : 'Keep doing this'}</h5><ol>${plan.do.map(x => `<li>${esc(x)}</li>`).join('')}</ol></div>
       ${jobs.length || plan.calls.length ? `<div>${jobs.length ? `<h5>Who</h5><ul>${jobs.map(([ns, t]) => `<li><b>${ns.map(firstName).join(', ')}</b>: ${esc(t)}</li>`).join('')}</ul>` : ''}
         ${plan.calls.length ? `<h5>Call it</h5><ul>${plan.calls.map(([t, c]) => `<li><b>${esc(t)}</b>: “${esc(c)}”</li>`).join('')}</ul>` : ''}</div>` : ''}</div>
-    <p class="small muted plan-why"><b>Why:</b> ${esc(plan.why)} <i>(From ${PLAN_FROM}.)</i></p>`;
+    ${plan.why ? `<p class="small muted plan-why"><b>Why:</b> ${esc(plan.why)} <i>(From ${PLAN_FROM}.)</i></p>` : ''}`;
   if (!m) return h + '<p class="muted">Dispels, interrupts and hits for this kill are not fetched yet. They usually come within an hour or two.</p>';
 
   const dr = dispelRows(m, ref, players);
@@ -153,15 +162,34 @@ function planBoss(rep, f, m, ref) {
 // Hyjal tages tit over to aftener: de andre bosser fra holdets seneste raids, så hele planen kan ses samlet
 function otherBosses(rep) {
   if (!rep.kills.some(f => f.size === 20 && BOSS_PLAN[f.enc])) return [];
-  const mine = Object.keys(rep.chars), out = [];
-  const near = IDX.reports.filter(r => r !== rep && !r.pug && Math.abs(r.start - rep.start) < 8 * 864e5 && mine.filter(n => r.chars[n]).length >= mine.length / 2)
+  const mine = rep.chars, out = [], same = (r, f) => { const p = inFight(r, f); return p.length > 0 && p.filter(n => mine[n]).length >= p.length * 0.6; };
+  const near = IDX.reports.filter(r => r !== rep && !r.pug && Math.abs(r.start - rep.start) < 8 * 864e5)
     .sort((a, b) => Math.abs(a.start - rep.start) - Math.abs(b.start - rep.start));
   for (const enc of Object.keys(BOSS_PLAN)) {
     if (rep.kills.some(f => f.enc === +enc)) continue;
-    for (const r of near) { const f = r.kills.find(f => f.enc === +enc && f.size === 20); if (f) { out.push({ f, rep: r, plan: BOSS_PLAN[enc] }); break; } }
+    for (const r of near) { const f = r.kills.find(f => f.enc === +enc && f.size === 20 && same(r, f)); if (f) { out.push({ f, rep: r, plan: planOf(r, f) }); break; } }
   }
   return out;
 }
+// Forslag til næste raid: planens råd plus det, tallene i loggen viser (bruges på Raid Leader-siden)
+function planTips(rep, f, m, ref) {
+  const plan = planOf(rep, f), out = plan ? [...plan.do] : [], vs = ref && ref.guild ? ref.guild : 'the fast guild';
+  if (!m) return out;
+  const players = Object.entries(rep.chars).filter(([, c]) => c.k[f.id]).map(([name, c]) => ({ name, cls: c.cls, role: /guardian|feral|protection/i.test(c.k[f.id].spec || '') ? 'tanks' : c.k[f.id].role }));
+  const nm = n => { const w = n.split(' '); return w.length === 2 && w[0] === w[1] ? w[0] : n; };
+  for (const r of dispelRows(m, ref, players)) {
+    if (r.a.up - r.a.n < 3 || (r.ref == null ? ref || r.pct >= 0.6 : r.pct >= r.ref - 0.1)) continue;
+    out.push(`Dispel more ${r.name}: ${pct(r.pct, 0)} removed last time${r.ref != null ? `, ${vs} ${pct(r.ref, 0)}` : ''}.${r.idle.length ? ` ${r.idle.slice(0, 4).map(p => nm(p.name)).join(', ')} can help.` : ''}`);
+  }
+  for (const x of m.hits.filter(x => plan ? x.name in plan.watch && !/^Can't be avoided/.test(plan.watch[x.name]) : x.name !== 'Melee')) {
+    const b = ref && (ref.hits || []).find(y => y.name === x.name), a = x.n / m.dur * 60, c = b ? b.n / ref.dur * 60 : 0;
+    if (ref && x.n >= 5 && a > c * 1.5 && a - c >= 1.5) out.push(`Fewer hits from ${x.name}: ${fmt1(a)} a minute, ${vs} ${fmt1(c)}. Most: ${Object.entries(x.who).sort((p, q) => q[1][0] - p[1][0]).slice(0, 3).map(([n]) => nm(n)).join(', ')}.`);
+  }
+  const by = {}; for (const d of m.dead) if (d.by) by[d.by] = (by[d.by] || 0) + 1;
+  for (const [n, k] of byCount(by)) if (k > 1) out.push(`${k} deaths to ${n}: ${m.dead.filter(d => d.by === n).slice(0, 4).map(d => `${nm(d.n)} ${clock(d.t)}`).join(', ')}${k > 4 ? ` and ${k - 4} more` : ''}.`);
+  return out;
+}
+
 async function planCard(rep, cur) {
   const files = await Promise.all(rep.kills.map(f => getJson(`mech/${rep.code}-${f.id}.json`).catch(() => null)));
   const mechs = new Map(); rep.kills.forEach((f, i) => { if (files[i] && files[i].v === 1) mechs.set(f.id, files[i]); });

@@ -633,3 +633,14 @@ nav.tabs a.on { background: var(--info-bg); box-shadow: inset 0 -2px 0 var(--acc
 .plan-cols li, .plan-dead li { margin: 4px 0; }
 .plan-t .tip { white-space: normal; max-width: 300px; }
 .plan { scroll-margin-top: 70px; }
+
+/* Raid Leader: Improvements for next raid */
+.nx-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 0 32px; }
+.nx-cols h4 { margin: 4px 0 8px; }
+.nx-list, .nx-tips { list-style: none; margin: 0 0 10px; padding: 0; }
+.nx-list li, .nx-tips li { display: flex; gap: 10px; align-items: flex-start; padding: 7px 0; border-top: 1px solid var(--line); }
+.nx-list label { flex: 1; display: flex; gap: 8px; align-items: flex-start; cursor: pointer; }
+.nx-list li.done label span { text-decoration: line-through; color: var(--muted); }
+.nx-tips .btn { white-space: nowrap; flex: none; }
+.nx-add { display: flex; gap: 8px; }
+.nx-add input { flex: 1; min-width: 0; }
