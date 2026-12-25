@@ -1,0 +1,43 @@
+git config --global user.name "github-actions[bot]"
+git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+publish() {
+  # Nyeste udgave af siden, også hvis den er ændret mens jobbet kørte
+  git fetch -q --depth 1 origin main && git checkout -q FETCH_HEAD -- site tools
+  sha=$(git rev-parse --short=8 FETCH_HEAD)
+  rm -rf out && mkdir out && cp -r site/. out/ && cp -r pub/data out/ && touch out/.nojekyll
+  sed -i "s/?v=dev/?v=${sha}/g" out/index.html
+  (cd out && git init -q -b gh-pages && git add -A && git commit -qm "Update logs" &&
+    git push -qf "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}" gh-pages)
+}
+failed=0
+start=$(date +%s)
+last=0
+put() { publish && last=$(date +%s) && rm -f changed.txt; }
+# Vent på nye point. Imens kigges der efter nye boss kills: hvert 2. minut når I raider, ellers hvert kvarter
+watch() {
+  until=$(( $(date +%s) + $1 ))
+  while [ "$(date +%s)" -lt "$until" ]; do
+    rm -f live.txt
+    timeout 600 node tools/fetch.mjs pub/data live || echo "Live check failed, trying again"
+    # Højst én udgivelse hvert 4. minut (GitHub Pages tåler ikke flere)
+    if [ -f changed.txt ] && [ $(( $(date +%s) - last )) -ge 240 ]; then put || echo "Publishing failed, trying again"; fi
+    pause=900; [ ! -f live.txt ] || pause=120
+    left=$(( until - $(date +%s) ))
+    [ "$left" -gt 0 ] || break
+    [ "$left" -ge "$pause" ] || pause=$left
+    sleep "$pause"
+  done
+}
+while true; do
+  rm -f more.txt live.txt
+  node tools/fetch.mjs pub/data || failed=1
+  put
+  if [ -f more.txt ]; then wait=$(cat more.txt)
+  elif [ -f live.txt ]; then wait=3000
+  else break; fi
+  # Stop i god tid før jobbets grænse; den næste planlagte kørsel tager over
+  [ $(( $(date +%s) - start + wait + 3600 )) -lt 19800 ] || break
+  echo "Next full round in ${wait}s"
+  watch "$wait"
+done
+exit $failed

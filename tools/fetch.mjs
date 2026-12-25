@@ -659,7 +659,8 @@ async function liveRun() {
       const res = await attempt(`${rep.code} ${fight.name}`, () => updateFight(rep, fight));
       if (res) { n++; await updateMech([[rep, fight]]); }
     }
-    if (n) { KIT = KIT || await attempt('simulator and analysis files', () => loadKit(OUT)); await updateDeep(todo.map(([r, k]) => [r, k, read(`fights/${r.code}-${k.id}.json`, { players: {} })])); }
+    if (n) { keep = 300; // den dybe analyse må ikke tage pointene fra de næste kills; ellers kommer den efter raidet
+      KIT = KIT || await attempt('simulator and analysis files', () => loadKit(OUT)); await updateDeep(todo.map(([r, k]) => [r, k, read(`fights/${r.code}-${k.id}.json`, { players: {} })])); }
   } finally {
     const logs = list.filter(r => Date.now() - r.endTime < ACTIVE_MS).map(r => ({ code: r.code, title: r.title }))
       .filter(l => { const r = index.reports.find(x => x.code === l.code); return !r || r.kills.length || !r.seen; }); // en ekstra log af samme raid vises ikke

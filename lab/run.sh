@@ -7,3 +7,4 @@ go() { echo "== $1"; shift; env "$@" node --import ./lab/mocklive.mjs tools/fetc
 go "4 kill, but out of points" STEP=4 RAID_TIME=1 DRY=1; go "5 retry" STEP=5 RAID_TIME=1; go "6 third kill" STEP=6 RAID_TIME=1; go "7 raid over" STEP=7 RAID_TIME=0; go "7 again" STEP=7 RAID_TIME=0
 echo "== normal round in raid time"; STEP=6 RAID_TIME=1 node --import ./lab/mocklive.mjs tools/fetch.mjs a/data 2>&1 | grep "Waiting\|Stopping\|All done\|points\|rror"; st
 node -e 'const t=process.env;' ) 2>&1 | sed 's/^/GOT /'
+( rm -f /tmp/lastk /tmp/polls; echo '== loop'; bash -e lab/loopall.sh ) 2>&1 | grep -v '^Live check' | sed 's/^/GOT /'
