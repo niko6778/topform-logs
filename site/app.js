@@ -42,12 +42,17 @@ function buildPlayers() {
 // Et 20-mands raid der fortsætter dagen efter, får samme hold, fordi det er de samme spillere.
 let TEAMS = [], TEAM_CFG = [];
 const nameKey = s => norm(s).replace(/[\s'’-]/g, '');
+// To raids på samme tid med hver sine spillere kan ikke være samme hold
+const repEnd = r => r.start + Math.max(0, ...r.kills.map(k => k.endTime));
+const busy = (t, rep) => rep.kills.length > 0 && t.reps.some(r => r.kills.length && r.start < repEnd(rep) && rep.start < repEnd(r) && Object.keys(rep.chars || {}).filter(n => r.chars[n]).length < 4);
 function buildTeams() {
   TEAMS = [];
   const sizeOf = r => Math.max(0, ...r.kills.map(k => k.size || 0)) || Object.keys(r.chars || {}).length;
   // Hold fra site/teams.json: kendes på deres raids, raid leaders og spillere (gælder ikke 40-mands raids, hvor alle er med)
   const named = TEAM_CFG.map(c => ({ cfg: c, name: c.name, leaders: c.leaders || [], keys: new Set([...(c.leaders || []), ...(c.players || [])].map(nameKey)), roster: new Set(), reps: [] }));
-  for (const rep of IDX.reports.slice().sort((a, b) => a.start - b.start)) {
+  // 5-mands dungeons kommer sidst og tæller ikke med i holdet, da folk går på tværs
+  const five = r => sizeOf(r) <= 5;
+  for (const rep of IDX.reports.slice().sort((a, b) => five(a) - five(b) || a.start - b.start)) {
     const size = sizeOf(rep), cap = size > 25 ? 40 : size > 12 ? 20 : 10;
     const names = Object.keys(rep.chars || {});
     // Pugs: én samlet gruppe, kun Topforms spillere er med i dataene
@@ -60,13 +65,13 @@ function buildTeams() {
     if (best) { best.cap = best.cap || cap; if (!TEAMS.includes(best)) TEAMS.push(best); }
     else {
       let bestShare = 0;
-      for (const t of TEAMS.filter(t => t.cap === cap)) {
+      for (const t of TEAMS.filter(t => t.cap === cap && !busy(t, rep))) {
         const share = names.filter(n => t.roster.has(n)).length / Math.max(1, Math.min(names.length, t.roster.size));
         if (share > bestShare) { best = t; bestShare = share; }
       }
       if (!best || bestShare < 0.4) TEAMS.push(best = { cap, roster: new Set(), reps: [], leaders: [] });
     }
-    names.forEach(n => best.roster.add(n));
+    if (!five(rep) || !best.roster.size) names.forEach(n => best.roster.add(n));
     best.reps.push(rep); rep.team = best;
   }
   // Navne: 20-mand får bogstaver (A, B fra teams.json, ellers C, D …). 10-mand får bogstavet fra det 20-mands hold,
@@ -89,7 +94,7 @@ function buildTeams() {
   }
   // Raid leaders med deres rigtige navne fra loggene
   for (const t of TEAMS) t.leaders = (t.leaders || []).map(l => [...t.roster].find(n => nameKey(n) === nameKey(l)) || l);
-  TEAMS.forEach(t => { t.reps.reverse(); t.last = t.reps[0].start; });
+  TEAMS.forEach(t => { t.reps.sort((a, b) => b.start - a.start); t.last = t.reps[0].start; });
   TEAMS.sort((a, b) => b.cap - a.cap || a.name.length - b.name.length || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)); // ikke localeCompare: på dansk er "AA" = "Å"
 }
 const nameTag = p => `<span class="cls-dot" style="--cls:${CLASS_COLOR[p.cls] || '#888'}"></span><b>${esc(p.name)}</b> <span class="muted small">${esc(p.spec || '')} ${esc(p.cls || '')}</span>`;

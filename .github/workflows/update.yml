@@ -6,7 +6,7 @@ on:
   schedule:
     - cron: '17 * * * *'
     # Raid-aftener (mandag og torsdag, ca. 19-24 dansk tid): oftere, så nye kills kommer med undervejs
-    - cron: '37,57 18-22 * * 1,4'
+    - cron: '37,57 15-22 * * 1,4'
   workflow_dispatch:
   push:
     branches: [main]
@@ -52,18 +52,34 @@ jobs:
           }
           failed=0
           start=$(date +%s)
-          for round in 1 2 3 4 5 6; do
-            echo "::group::Round $round"
-            rm -f more.txt
+          last=0
+          put() { publish && last=$(date +%s) && rm -f changed.txt; }
+          # Vent på nye point. Imens kigges der efter nye boss kills: hvert 2. minut når I raider, ellers hvert kvarter
+          watch() {
+            until=$(( $(date +%s) + $1 ))
+            while [ "$(date +%s)" -lt "$until" ]; do
+              rm -f live.txt
+              timeout 600 node tools/fetch.mjs pub/data live || echo "Live check failed, trying again"
+              # Højst én udgivelse hvert 4. minut (GitHub Pages tåler ikke flere)
+              if [ -f changed.txt ] && [ $(( $(date +%s) - last )) -ge 240 ]; then put || echo "Publishing failed, trying again"; fi
+              pause=900; [ ! -f live.txt ] || pause=120
+              left=$(( until - $(date +%s) ))
+              [ "$left" -gt 0 ] || break
+              [ "$left" -ge "$pause" ] || pause=$left
+              sleep "$pause"
+            done
+          }
+          while true; do
+            rm -f more.txt live.txt
             node tools/fetch.mjs pub/data || failed=1
-            publish
-            echo "::endgroup::"
-            [ -f more.txt ] || break
-            wait=$(cat more.txt)
+            put
+            if [ -f more.txt ]; then wait=$(cat more.txt)
+            elif [ -f live.txt ]; then wait=3000
+            else break; fi
             # Stop i god tid før jobbets grænse; den næste planlagte kørsel tager over
             [ $(( $(date +%s) - start + wait + 3600 )) -lt 19800 ] || break
-            echo "More to fetch – waiting ${wait}s for new API points"
-            sleep "$wait"
+            echo "Next full round in ${wait}s"
+            watch "$wait"
           done
           exit $failed
       - name: Keep the schedule alive

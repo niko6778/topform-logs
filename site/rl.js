@@ -83,6 +83,31 @@ function dutyUptime(x, ps, lenMs, deb) {
   return { up: lenMs ? cov / lenMs : 0, who, measured: false };
 }
 
+// Raids til vælgeren: delt efter størrelse (en log med Onyxia i 40 og Hyjal i 20 bliver til to), hold og alder
+const RL_OLD = 14 * 864e5;
+const capOf = size => (size > 25 ? 40 : size > 12 ? 20 : size > 5 ? 10 : 0); // 5-mands dungeons er ikke raids
+const zoneOf = (rep, kills) => { const n = {}; for (const k of kills) { const z = (IDX.zones || []).find(z => z.encounters.some(e => e.id === k.enc)); if (z) n[z.name] = (n[z.name] || 0) + 1; } return (byCount(n)[0] || [rep.zone || rep.title])[0]; };
+function rlRaids(reports) {
+  const out = [];
+  for (const rep of reports) for (const cap of [40, 20, 10]) {
+    const kills = rep.kills.filter(k => capOf(k.size) === cap); if (!kills.length) continue;
+    const names = Object.entries(rep.chars || {}).filter(([, c]) => kills.some(k => c.k[k.id])).map(([n]) => n), near = t => names.filter(n => t.roster.has(n)).length;
+    const team = rep.team && rep.team.cap === cap ? rep.team : TEAMS.filter(t => t.cap === cap && !t.pug && near(t) > 0).sort((a, b) => near(b) - near(a))[0] || rep.team;
+    out.push({ ...rep, kills, team, cap, zoneName: zoneOf(rep, kills), when: rep.start + kills[0].startTime });
+  }
+  return out.sort((a, b) => b.when - a.when || b.cap - a.cap);
+}
+function rlPicker(list, cur) {
+  const chip = x => `<a class="chip ${x === cur ? 'on' : ''}" href="${link({ rl: 1, r: x.code, s: x.cap })}">${esc(x.zoneName)} <span class="muted small">${when(x.when)} · ${x.kills.length} ${x.kills.length === 1 ? 'boss' : 'bosses'}</span></a>`;
+  const table = xs => [40, 20, 10].map(cap => { const here = xs.filter(x => x.cap === cap); if (!here.length) return '';
+    const teams = [...new Set(here.map(x => x.team))].sort((a, b) => (a ? TEAMS.indexOf(a) : 99) - (b ? TEAMS.indexOf(b) : 99));
+    return `<div class="rp-size"><h4>${cap}-man</h4><div>${teams.map(t => `<div class="rp-team">${cap === 40 && teams.length === 1 ? '' : `<b>${esc((t && t.name) || 'Other')}</b>`}<div class="row wrap">${here.filter(x => x.team === t).map(chip).join('')}</div></div>`).join('')}</div></div>`; }).join('');
+  const old = list.filter(x => Date.now() - x.when > RL_OLD), now = list.filter(x => !old.includes(x));
+  return `<div class="card rp"><div class="row wrap" style="gap:8px;align-items:center"><h3 style="margin:0">Pick a raid</h3><span class="spacer"></span><span class="small muted">${esc(RL.user.email)} · <a href="#" data-act="rlSignOut">sign out</a></span></div>
+    ${now.length ? table(now) : '<p class="muted">No raids in the last two weeks.</p>'}
+    ${old.length ? `<details ${old.includes(cur) ? 'open' : ''}><summary>Older than two weeks <span class="muted small">(${old.length})</span></summary>${table(old)}</details>` : ''}</div>`;
+}
+
 async function viewRL(h) {
   rlInit();
   const head = `<a class="btn small ghost" href="#">← Home</a><h1 style="margin:10px 0 2px">🔒 Raid Leader overblik</h1>
@@ -93,9 +118,10 @@ async function viewRL(h) {
   // Valg af raid
   const raids = IDX.reports.filter(r => !r.pug && r.kills.length);
   if (!raids.length) return head + '<div class="card"><p class="empty">No raids yet.</p></div>';
-  const rep = raids.find(r => r.code === h.get('r')) || raids[0]; RL.rep = rep;
-  const picker = `<div class="row wrap" style="gap:6px;margin-bottom:12px">${raids.slice(0, 12).map(r => `<a class="chip ${r === rep ? 'on' : ''}" href="${link({ rl: 1, r: r.code })}">${esc((r.team && r.team.name) || (typeof r.team === 'string' ? r.team : ''))} ${esc(r.zone || r.title)} <span class="muted small">${when(r.start)}</span></a>`).join('')}
-    <span class="spacer"></span><span class="small muted">${esc(RL.user.email)} · <a href="#" data-act="rlSignOut">sign out</a></span></div>`;
+  const list = rlRaids(raids); if (!list.length) return head + '<div class="card"><p class="empty">No raids yet.</p></div>';
+  const mine = list.filter(x => x.code === h.get('r')), pool = mine.length ? mine : list.filter(x => x.code === list[0].code);
+  const rep = pool.find(x => String(x.cap) === h.get('s')) || [...pool].sort((a, b) => b.kills.length - a.kills.length)[0]; RL.rep = rep;
+  const picker = rlPicker(list, rep);
   const load = async (rep, f) => (await Promise.all([getJson(`fights/${rep.code}-${f.id}.json`), getJson(`deep/${rep.code}-${f.id}.json`).catch(() => null)]).then(([d, deep]) => (d ? { f, rep, d: { ...d, deb: deep && deep.deb } } : null)));
   const fights = (await Promise.all(rep.kills.map(f => load(rep, f)))).filter(Boolean).sort((a, b) => inWeek(a) - inWeek(b));
   if (!fights.length) return head + picker + '<div class="card"><p class="empty">This raid is not analysed yet.</p></div>';

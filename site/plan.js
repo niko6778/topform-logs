@@ -163,7 +163,7 @@ function planBoss(rep, f, m, ref) {
 function otherBosses(rep) {
   if (!rep.kills.some(f => f.size === 20 && BOSS_PLAN[f.enc])) return [];
   const mine = rep.chars, out = [], same = (r, f) => { const p = inFight(r, f); return p.length > 0 && p.filter(n => mine[n]).length >= p.length * 0.6; };
-  const near = IDX.reports.filter(r => r !== rep && !r.pug && Math.abs(r.start - rep.start) < 8 * 864e5)
+  const near = IDX.reports.filter(r => r.code !== rep.code && !r.pug && Math.abs(r.start - rep.start) < 8 * 864e5)
     .sort((a, b) => Math.abs(a.start - rep.start) - Math.abs(b.start - rep.start));
   for (const enc of Object.keys(BOSS_PLAN)) {
     if (rep.kills.some(f => f.enc === +enc)) continue;

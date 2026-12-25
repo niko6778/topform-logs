@@ -102,14 +102,14 @@ function guidePriority(tops, unit) {
 
 // Hvad de holder på bossen: curses, armor-debuffs, DoTs
 function guideBoss(tops) {
-  const withDeb = tops.filter(t => t.debuffs);
+  const withDeb = tops.filter(t => t.debuffs && t.debuffs.length);
   const n = tops.length;
   if (!withDeb.length) {
     // Uden debuff-data: brug casts af kendte boss-debuffs
     const names = new Map();
     for (const t of tops) for (const c of t.casts) if (BOSS_DEBUFF_RE.test(c.name)) { const x = names.get(c.name) || names.set(c.name, { name: c.name, icon: c.icon, k: 0, n: 0 }).get(c.name); x.k++; x.n += c.count; }
     const list = [...names.values()].filter(x => x.k >= Math.ceil(n / 2)).sort((a, b) => b.k - a.k);
-    return `<div class="card"><h3>On the boss</h3>${how('est', 'Uptime on the boss is still being collected for these players, so for now this only lists boss debuffs (curses, armor reduction, marks) they cast.')}
+    return `<div class="card"><h3>On the boss</h3>${how('est', 'Warcraft Logs gives no uptime per player for debuffs on the boss, so this only lists boss debuffs (curses, armor reduction, marks) they cast.')}
       ${list.length ? `<ul class="hints">${list.map(x => `<li>${abilityIcon(x)} <b>${esc(x.name)}</b> <span class="muted small">${x.k} of ${n} · ${Math.round(x.n / x.k)}× a fight</span></li>`).join('')}</ul>` : '<p class="small muted">None of the usual boss debuffs found in their casts.</p>'}</div>`;
   }
   const rows = new Map();
