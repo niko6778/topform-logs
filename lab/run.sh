@@ -1,4 +1,5 @@
 node --check tools/fetch.mjs || exit 1
+node lab/clock.mjs
 git fetch -q --depth 1 origin gh-pages; mkdir -p a result; git archive FETCH_HEAD data | tar -x -C a
 export WCL_ID=x WCL_SECRET=y LOGS_URL= T0=$(( ($(date +%s) - 3600) * 1000 ))
 st() { node -e 'const fs=require("fs"),j=JSON.parse(fs.readFileSync("a/data/index.json")),l=fs.existsSync("a/data/live.json")?fs.readFileSync("a/data/live.json","utf8"):"none";console.log("   live.json",l,"| changed",fs.existsSync("changed.txt"),"poll-again",fs.existsSync("live.txt"));for(const r of j.reports.filter(r=>/^LIVE/.test(r.code)))console.log("   ",r.code,"seen",r.seen,"kills",r.kills.map(k=>k.name).join(","),"files",r.kills.map(k=>["fights","mech","deep"].map(d=>{const p=`a/data/${d}/${r.code}-${k.id}.json`;if(!fs.existsSync(p))return d+":-";const x=JSON.parse(fs.readFileSync(p));return d+":"+(d=="fights"?Object.keys(x.players).length+(x.done?"done":"part"):x.v?"ok":"try"+x.tries)}).join(" ")).join(" / "))'; rm -f changed.txt live.txt; }

@@ -630,11 +630,20 @@ async function updatePeers(fight, p, k, me, maxAge = PEER_MS) {
 // Ét opslag (1-2 point) viser alle guildens logs i gang og deres kills. Kun når der er et nyt kill, hentes resten.
 // Kræver at loggeren bruger "Live Log" i Warcraft Logs-uploaderen. Skriver live.txt (kig igen snart) og changed.txt (udgiv).
 const ACTIVE_MS = 40 * 60e3; // en log der ikke er vokset i så lang tid, er slut
-function raidTime() {
-  if (process.env.RAID_TIME) return process.env.RAID_TIME === '1';
-  const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Copenhagen', weekday: 'short', hour: '2-digit', hourCycle: 'h23' }).formatToParts(new Date()).map(x => [x.type, x.value]));
-  return /Mon|Thu/.test(p.weekday) && +p.hour >= 17; // mandag og torsdag 17-24 dansk tid
+// Raid-tid: mandag og torsdag 19:30-22:45 dansk tid. Kun her gemmes der point til nye kills.
+const RAID_DAYS = /Mon|Thu/, RAID_FROM = 19 * 60 + 30, RAID_TO = 22 * 60 + 45;
+function raidClock(at = Date.now()) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Copenhagen', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(at)).map(x => [x.type, x.value]));
+  return { day: RAID_DAYS.test(p.weekday), min: +p.hour * 60 + +p.minute };
 }
+function raidTime(at) {
+  if (process.env.RAID_TIME) return process.env.RAID_TIME === '1';
+  const c = raidClock(at); return c.day && c.min >= RAID_FROM && c.min < RAID_TO;
+}
+// Point brugt lige før raidet mangler også i raidet, hvis de først nulstilles efter kl. 19:30
+const saveForRaid = (at = Date.now(), reset = (points && points.pointsResetIn) || 3600) => raidTime(at) || (raidClock(at).day && raidClock(at).min < RAID_FROM && raidTime(at + reset * 1000));
+// Sekunder til raidet er slut (de gemte point er fri igen)
+const raidLeft = (at = Date.now()) => { const c = raidClock(at); return c.day && c.min < RAID_TO ? (RAID_TO - c.min) * 60 : Infinity; };
 const isLive = () => { const l = read('live.json', { logs: [] }); return l.logs.length > 0 && Date.now() - (l.at || 0) < 3 * 3600e3; };
 async function liveRun() {
   const since = Date.now() - 14 * 3600e3, was = read('live.json', { logs: [] });
@@ -659,7 +668,7 @@ async function liveRun() {
       const res = await attempt(`${rep.code} ${fight.name}`, () => updateFight(rep, fight));
       if (res) { n++; await updateMech([[rep, fight]]); }
     }
-    if (n) { keep = 300; // den dybe analyse må ikke tage pointene fra de næste kills; ellers kommer den efter raidet
+    if (n) { if (raidTime()) keep = 300; // den dybe analyse må ikke tage pointene fra de næste kills; ellers kommer den efter raidet
       KIT = KIT || await attempt('simulator and analysis files', () => loadKit(OUT)); await updateDeep(todo.map(([r, k]) => [r, k, read(`fights/${r.code}-${k.id}.json`, { players: {} })])); }
   } finally {
     const logs = list.filter(r => Date.now() - r.endTime < ACTIVE_MS).map(r => ({ code: r.code, title: r.title }))
@@ -702,7 +711,7 @@ if (!WCL_ID || !WCL_SECRET) {
     }
     for (const [rep, fight] of fights) await attempt('extras ' + fight.name, () => backfillExtras(rep, fight));
     await updateMech(fights);
-    if (raidTime() || isLive()) keep = RAID_KEEP; // sammenligninger må ikke bruge de point, aftenens kills skal bruge
+    if (saveForRaid()) keep = RAID_KEEP; // sammenligninger må ikke bruge de point, aftenens kills skal bruge
     await updateDeep(fights);
     // Raids fra den seneste uge holdes opdateret mod de bedste. Ældre raids får det, de mangler, og røres så ikke mere
     const ageOf = (rep, ms) => (Date.now() - rep.start < NEW_MS ? ms : Infinity);
@@ -738,7 +747,8 @@ if (!WCL_ID || !WCL_SECRET) {
     if (!(e instanceof OutOfPoints)) { save(); throw e; }
     console.log('Stopping:', e.message);
     // Sig til jobbet, at der er mere at hente, og hvor længe der er til nye point
-    const wait = /time is up/.test(e.message) ? 0 : Math.max(60, (points && points.pointsResetIn) || 900) + 30;
+    let wait = /time is up/.test(e.message) ? 0 : Math.max(60, (points && points.pointsResetIn) || 900) + 30;
+    if (keep === RAID_KEEP) wait = Math.min(wait, raidLeft() + 30); // efter raidet må resten af timens point bruges
     fs.writeFileSync('more.txt', String(wait));
     status.next = Date.now() + wait * 1000;
   }
