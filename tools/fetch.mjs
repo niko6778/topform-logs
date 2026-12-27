@@ -727,6 +727,8 @@ for (const r of index.reports) {
   r.kills = r.kills.filter(k => !out.includes(k));
   for (const [n, c] of Object.entries(r.chars || {})) { for (const k of out) delete c.k[k.id]; if (!Object.keys(c.k).length) delete r.chars[n]; }
 }
+// Samme kill i to logs (kom ind, før ekstra logs blev sorteret fra): loggen der startede sidst, er den oprindelige her
+for (const r of index.reports) r.kills = r.kills.filter(k => !index.reports.some(o => o !== r && o.start > r.start && o.kills.some(x => x.enc === k.enc && Math.abs(o.start + x.endTime - r.start - k.endTime) < 30e3)));
 index.reports = index.reports.filter(r => r.kills.length || r.wipes || r.seen || Object.keys(r.chars || {}).length || Date.now() - r.start < 864e5 * 2);
 
 // ---------- Kør ----------
