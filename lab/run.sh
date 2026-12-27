@@ -1,6 +1,4 @@
 node --check tools/fetch.mjs || exit 1
 git fetch -q --depth 1 origin gh-pages; mkdir -p a; git archive FETCH_HEAD data | tar -x -C a
-export WCL_ID=x WCL_SECRET=y LOGS_URL=https://logs-url DISCORD_WEBHOOK=https://hook RAID_TIME=0 T0=$(( ($(date +%s) - 3600) * 1000 ))
-st() { node -e 'const fs=require("fs"),j=JSON.parse(fs.readFileSync("a/data/index.json"));console.log("   posted",(j.posted||[]).join(),"| new:",j.reports.filter(r=>/LIVE|DUNG|PUG/.test(r.code)).map(r=>r.code+":"+r.kills.length).join(" "))'; }
-go() { echo "== $1"; m=$2; shift 2; env "$@" node --import ./lab/mockf.mjs tools/fetch.mjs a/data $m 2>&1 | grep "Live:\|POST\|rror\|at " ; st; }
-( go "only the log that started last" live STEP=2 HIDE=LIVEone1234567; go "the earlier one is added later" live STEP=2; go "again" live STEP=3; go "full round" "" STEP=3; go "next kill" live STEP=4; go "third kill in a full round" "" STEP=6; ) 2>&1 | sed 's/^/GOT /'
+d() { node -e 'const j=JSON.parse(require("fs").readFileSync("a/data/index.json"));const k=j.reports.flatMap(r=>r.kills.map(x=>[r.code,x.enc,r.start+x.endTime]));let n=0;k.forEach((a,i)=>k.slice(i+1).forEach(b=>{if(a[1]===b[1]&&Math.abs(a[2]-b[2])<3e4)n++}));console.log("GOT kills",k.length,"doubles",n,j.reports.filter(r=>/^(4Wch|yrWC|38ZK|7q48)/.test(r.code)).map(r=>r.code.slice(0,4)+":"+r.kills.length).join(" "))'; }
+d; WCL_ID=x WCL_SECRET=y STEP=2 T0=$(( ($(date +%s) - 3600) * 1000 )) RAID_TIME=0 node --import ./lab/mockf.mjs tools/fetch.mjs a/data live | sed 's/^/GOT /'; d
