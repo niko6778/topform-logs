@@ -269,8 +269,9 @@ async function updateReport(host, code) {
       pug: old && old.pug !== undefined ? old.pug : (index.pugs || []).includes(code) && !TEAMS_CFG.some(t => (t.reports || []).includes(code)),
     };
     if (!rep.pug) delete rep.pug;
-    // Samme kill logget af to personer tælles én gang
-    rep.kills = rep.kills.filter(k => !index.reports.some(o => o.code !== code && o.start <= rep.start && o.kills.some(x => x.enc === k.enc && Math.abs(o.start + x.endTime - rep.start - k.endTime) < 30e3)));
+    // Samme kill logget af to personer tælles én gang: loggen der allerede har det, beholder det (også når en ekstra log af raidet først kommer til senere)
+    const had = k => !!old && old.kills.some(x => x.id === k.id);
+    rep.kills = rep.kills.filter(k => !index.reports.some(o => o.code !== code && (o.start <= rep.start || !had(k)) && o.kills.some(x => x.enc === k.enc && Math.abs(o.start + x.endTime - rep.start - k.endTime) < 30e3)));
     if (old) index.reports[index.reports.indexOf(old)] = rep; else index.reports.push(rep);
     index.reports.sort((a, b) => b.start - a.start);
   }

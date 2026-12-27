@@ -17,7 +17,7 @@ globalThis.fetch = async (url, o = {}) => {
   if (process.env.DRY && calls > 2) return { status: 429 };
   const D = rep("DUNGEON1234567", 0); D.fights = [[99, 5, true], [98, 5, false]].map(([e, s, k], i) => ({ id: 1 + i, encounterID: e, name: "Stratholme", kill: k, startTime: 6e5 * (i + 1), endTime: 7e5 * (i + 1), size: s, difficulty: 1, friendlyPlayers: [1, 2, 3] }));
   const PUG = rep("PUGPUG12345678", 4e3); PUG.fights = [{ id: 1, encounterID: 3344, name: "Pug boss", kill: true, startTime: 9e5, endTime: 95e4, size: 10, difficulty: 3, friendlyPlayers: [1, 7, 8, 9] }];
-  const live = STEP === 0 ? [] : process.env.ONLYD ? [D] : [rep('LIVEone1234567', 0), rep('LIVEtwo1234567', 9000), D, PUG], R = {};
+  const live = STEP === 0 ? [] : process.env.ONLYD ? [D] : [rep('LIVEone1234567', 0), rep('LIVEtwo1234567', 9000), D, PUG].filter(r => !(process.env.HIDE || "").includes(r.code)), R = {};
   const report = code => { const r = live.find(x => x.code === code); if (!r) return null; const y = { ...r, masterData: { abilities: [], actors: [...P, [7, "Xx Pug"], [8, "Yy Pug"], [9, "Zz Pug"]].map(p => ({ id: p[0], name: p[1], type: 'Player', subType: p[2] })) }, dps: null, hps: null, pd: det };
     const m = Q.match(/fights\(fightIDs:\[(\d+)\]/); if (m) y.fights = y.fights.filter(f => f.id === +m[1]);
     return new Proxy(y, { ownKeys: t => [...new Set([...Object.keys(t), ...[...Q.matchAll(/(\w+): (table|events)\(/g)].map(x => x[1]), 'events'])], getOwnPropertyDescriptor: (t, k) => ({ enumerable: true, configurable: true, value: k in t && t[k] !== null ? t[k] : undefined }),
