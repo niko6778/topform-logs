@@ -37,6 +37,7 @@ jobs:
           WCL_ID: ${{ secrets.WCL_ID }}
           WCL_SECRET: ${{ secrets.WCL_SECRET }}
           LOGS_URL: ${{ secrets.LOGS_URL }}
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
           TOKEN: ${{ github.token }}
         run: |
           git config --global user.name "github-actions[bot]"

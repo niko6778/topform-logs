@@ -32,6 +32,10 @@ const RANK_MS = 12 * 3600e3;   // parses på raids ældre end LIVE_MS
 const MAX_PAGE = 20;           // Warcraft Logs viser kun de første 20 sider af en rangliste (nr. 1-2000)
 const DISCOVER_DAYS = 21;      // hvor langt tilbage vi leder efter uploadernes andre logs
 const MIN_KNOWN = 6;           // så mange kendte Topform-raiders skal være med, før en log tælles med
+const GUILD_SHARE = 0.5;       // guild-run: mindst halvdelen af spillerne er kendte Topform-raiders
+const isRaidBoss = f => f.encounterID > 0 && !(f.size && f.size <= 5); // 5-mands dungeons er ikke raids
+const LINKED = new Set();      // logs nogen selv har sendt ind (#logs, logs.txt, teams.json): dem tager vi altid med
+let DISCORD = null;            // links i #logs lige nu (null = kunne ikke læses)
 const END = Date.now() + 55 * 60e3; // én omgang; jobbet venter selv på nye point og kører en ny omgang
 
 for (const d of ['', 'deep', 'fights', 'tops', 'peers', 'raids', 'mech']) fs.mkdirSync(path.join(OUT, d), { recursive: true });
@@ -160,15 +164,18 @@ async function findLogs() {
     for (const m of String(text).matchAll(/((?:[a-z]+\.)?warcraftlogs\.com)\/reports\/([A-Za-z0-9]{14,20})/gi)) {
       const h = m[1].toLowerCase();
       found.set(m[2], h === 'warcraftlogs.com' ? 'www.' + h : h);
+      LINKED.add(m[2]);
     }
   };
   try { add(fs.readFileSync('logs.txt', 'utf8')); } catch { /* valgfri fil */ }
-  for (const t of TEAMS_CFG) for (const code of t.reports || []) if (!found.has(code)) found.set(code, "forever.warcraftlogs.com");
+  for (const t of TEAMS_CFG) for (const code of t.reports || []) { LINKED.add(code); if (!found.has(code)) found.set(code, "forever.warcraftlogs.com"); }
   if (LOGS_URL) {
     try {
       const res = await fetch(LOGS_URL.trim(), { signal: AbortSignal.timeout(20e3) });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      for (const l of (await res.json()).links || []) add(l.url);
+      const links = (await res.json()).links || [];
+      for (const l of links) add(l.url);
+      DISCORD = new Set(links.map(l => (String(l.url).match(/reports\/([A-Za-z0-9]+)/) || [])[1]));
     } catch (e) { console.log('Could not read #logs:', e.message); }
   }
   return found;
@@ -218,18 +225,17 @@ async function discover(found) {
   const lists = [...Object.entries(rd).filter(([k]) => k !== 'g').map(([, v]) => v), ...Object.values(cd).map(c => c && c.recentReports)];
   const cands = lists.flatMap(x => (x && x.data) || []).filter(r => r.startTime >= since - 864e5 && !found.has(r.code) && !index.rejected.includes(r.code) && !index.reports.some(x => x.code === r.code));
   for (const group of chunk([...new Map(cands.map(c => [c.code, c])).values()], 10)) {
-    const r = await gql(`{ reportData { ${group.map((c, i) => `c${i}: report(code:${q(c.code)}) { zone { expansion { id } } masterData { actors(type:"Player") { name } } fights { encounterID kill } }`).join('\n')} } }`, {}, group.length * 2);
+    const r = await gql(`{ reportData { ${group.map((c, i) => `c${i}: report(code:${q(c.code)}) { zone { expansion { id } } masterData { actors(type:"Player") { name } } fights { encounterID kill size } }`).join('\n')} } }`, {}, group.length * 2);
     group.forEach((c, i) => {
       const rep = r.reportData['c' + i];
       const names = rep ? rep.masterData.actors.map(a => a.name) : [];
       const overlap = names.filter(n => known.has(n)).length;
-      const kills = rep ? rep.fights.filter(f => f.encounterID > 0 && f.kill).length : 0;
+      const kills = rep ? rep.fights.filter(f => isRaidBoss(f) && f.kill).length : 0;
       // Kun WoW Forever: samme spil (expansion) som Topforms egne Forever-logs
       const exp = rep && rep.zone && rep.zone.expansion ? rep.zone.expansion.id : null;
       if (forever && exp && exp !== forever) { index.rejected.push(c.code); return; }
       if (kills && overlap >= Math.min(MIN_KNOWN, Math.ceil(names.length * 0.5))) { found.set(c.code, 'www.warcraftlogs.com'); console.log(`  found ${c.code}: ${overlap} Topform raiders, ${kills} kills`); }
-      else if (kills && overlap >= 1) { found.set(c.code, 'www.warcraftlogs.com'); index.pugs.push(c.code); console.log(`  found pug ${c.code}: ${overlap} Topform raiders of ${names.length}, ${kills} kills`); }
-      else if (!overlap && Date.now() - c.endTime > 864e5) index.rejected.push(c.code); // færdige logs uden Topform: aldrig igen
+      else if (Date.now() - c.endTime > 864e5) index.rejected.push(c.code); // færdige pugs, dungeons og logs uden Topform: aldrig igen
     });
   }
 }
@@ -242,14 +248,23 @@ async function updateReport(host, code) {
   let rep = old;
   if (!old || age < LIVE_MS || old.owner === undefined || old.exp === undefined) {
     const r = (await gql(`query($c:String) { reportData { report(code:$c) { title startTime endTime zone { id name expansion { id } } owner { id } guild { id }
-      fights { id encounterID name kill startTime endTime size difficulty } } } }`, { c: code }, 3)).reportData.report;
+      ${old ? '' : 'masterData { actors(type:"Player") { id name } }'} fights { id encounterID name kill startTime endTime size difficulty friendlyPlayers } } } }`, { c: code }, 3)).reportData.report;
     if (!r) { console.log('  not found or private:', code); index.rejected.push(code); return; }
-    const boss = r.fights.filter(f => f.encounterID > 0);
+    const boss = r.fights.filter(isRaidBoss), over = Date.now() - r.endTime > 864e5;
+    // Kun raids: en log uden 10-, 20- eller 40-mands bosser springes over (er den ny, kan raidet stadig nå at komme)
+    if (!boss.length) { if (over && !index.rejected.includes(code)) index.rejected.push(code); if (old) index.reports.splice(index.reports.indexOf(old), 1); return; }
+    // Kun guild-runs: en log vi selv har fundet, tæller kun, hvis mindst halvdelen er fra Topform. Et link i #logs tæller altid
+    if (!old && !LINKED.has(code)) {
+      const names = new Map(((r.masterData && r.masterData.actors) || []).map(a => [a.id, a.name])), known = knownNames();
+      const who = [...new Set(boss.flatMap(f => f.friendlyPlayers || []))].map(id => names.get(id)).filter(Boolean), n = who.filter(x => known.has(x)).length;
+      if (who.length && known.size && n < who.length * GUILD_SHARE) { console.log(`  not a guild run: ${code} (${n} of ${who.length} from Topform)`); if (over) index.rejected.push(code); return; }
+    }
     rep = {
       code, host, title: r.title, zone: r.zone && r.zone.name, exp: r.zone && r.zone.expansion ? r.zone.expansion.id : null, start: r.startTime, owner: r.owner ? r.owner.id : null, guild: r.guild ? r.guild.id : null,
       kills: boss.filter(f => f.kill).map(f => ({ id: f.id, enc: f.encounterID, name: f.name, size: f.size, diff: f.difficulty, startTime: f.startTime, endTime: f.endTime })),
       wipes: boss.filter(f => !f.kill).length,
       seen: boss.filter(f => f.kill).length, // alle kills i loggen, også dem en anden logger allerede har
+      all: boss.filter(f => f.kill).map(f => [f.encounterID, r.startTime + f.endTime]),
       chars: old ? old.chars : {},
       pug: old && old.pug !== undefined ? old.pug : (index.pugs || []).includes(code) && !TEAMS_CFG.some(t => (t.reports || []).includes(code)),
     };
@@ -626,6 +641,29 @@ async function updatePeers(fight, p, k, me, maxAge = PEER_MS) {
   console.log(`  peers ${p.spec} ${p.cls} on ${fight.name} (rank ~${k.r}): ${tops.length}`);
 }
 
+// ---------- Discord: guildens raids slås op i #logs, når den første boss er død ----------
+// Kræver DISCORD_WEBHOOK (en webhook til #logs). Én besked pr. raid: ingen dungeons, pugs eller ekstra logs af samme raid.
+const DISCORD_WEBHOOK = (process.env.DISCORD_WEBHOOK || '').trim(), POST_MS = 36 * 3600e3;
+async function announce() {
+  if (!DISCORD_WEBHOOK || !DISCORD) return 0; // kan #logs ikke læses, ved vi ikke, hvad der allerede er slået op
+  index.posted = (index.posted || []).slice(-200);
+  let n = 0;
+  // Er raidet allerede slået op med en anden log af samme kill?
+  const told = r => index.reports.some(o => o !== r && (index.posted.includes(o.code) || DISCORD.has(o.code)) && (o.all || []).some(([e, t]) => (r.all || []).some(([e2, t2]) => e === e2 && Math.abs(t - t2) < 30e3)));
+  for (const r of [...index.reports].reverse()) {
+    if (r.pug || !r.kills.length || Date.now() - r.start > POST_MS || index.posted.includes(r.code) || DISCORD.has(r.code) || told(r)) continue;
+    const sizes = [...new Set(r.kills.map(k => (k.size > 25 ? 40 : k.size > 12 ? 20 : 10)))].sort((a, b) => b - a).join(' + ');
+    const day = new Date(r.start).toLocaleDateString('en-GB', { timeZone: 'Europe/Copenhagen', weekday: 'short', day: 'numeric', month: 'short' });
+    const content = `**${r.zone || r.title}** · ${sizes}-man · ${day}\nLog: https://forever.warcraftlogs.com/reports/${r.code}\nAnalysis: <https://niko6778.github.io/topform-logs/#r=${r.code}>`;
+    try {
+      const res = await fetch(DISCORD_WEBHOOK, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'Topform Raid Lab', content, allowed_mentions: { parse: [] } }), signal: AbortSignal.timeout(15e3) });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      index.posted.push(r.code); n++; console.log('Discord: posted ' + r.code);
+    } catch (e) { console.log('Discord: could not post –', String(e.message).replace(/https?:\S+/g, 'webhook')); }
+  }
+  return n;
+}
+
 // ---------- Live: på raid-aftener kigges der efter nye boss kills hvert par minutter ----------
 // Ét opslag (1-2 point) viser alle guildens logs i gang og deres kills. Kun når der er et nyt kill, hentes resten.
 // Kræver at loggeren bruger "Live Log" i Warcraft Logs-uploaderen. Skriver live.txt (kig igen snart) og changed.txt (udgiv).
@@ -647,14 +685,14 @@ const raidLeft = (at = Date.now()) => { const c = raidClock(at); return c.day &&
 const isLive = () => { const l = read('live.json', { logs: [] }); return l.logs.length > 0 && Date.now() - (l.at || 0) < 3 * 3600e3; };
 async function liveRun() {
   const since = Date.now() - 14 * 3600e3, was = read('live.json', { logs: [] });
-  const body = 'code title startTime endTime fights(killType:Kills) { id encounterID }';
+  const body = 'code title startTime endTime fights(killType:Encounters) { id encounterID kill size }';
   const linked = [...await findLogs()].map(([code]) => code).filter(c => { const r = index.reports.find(x => x.code === c); return r ? r.start > since : !index.rejected.includes(c); }).slice(0, 12);
   const d = await gql(`{ reportData { g: reports(guildID:${index.guildId}, startTime:${since}, limit:15) { data { ${body} } } ${linked.map((c, i) => `r${i}: report(code:${q(c)}) { ${body} }`).join('\n')} } }`, {}, 3);
   const rd = d.reportData || {}, rows = new Map();
   for (const r of [...((rd.g && rd.g.data) || []), ...Object.entries(rd).filter(([k]) => k !== 'g').map(([, v]) => v)]) if (r && r.endTime > since && !index.rejected.includes(r.code)) rows.set(r.code, r);
-  const list = [...rows.values()].sort((a, b) => a.startTime - b.startTime);
+  const list = [...rows.values()].filter(r => (r.fights || []).some(isRaidBoss)).sort((a, b) => a.startTime - b.startTime);
   for (const r of list) {
-    const n = (r.fights || []).filter(f => f.encounterID > 0).length, known = index.reports.find(x => x.code === r.code);
+    const n = (r.fights || []).filter(f => isRaidBoss(f) && f.kill).length, known = index.reports.find(x => x.code === r.code);
     if (n > (known ? known.seen ?? known.kills.length : 0)) await attempt('report ' + r.code, () => updateReport('forever.warcraftlogs.com', r.code));
   }
   // To der logger samme raid: kun den log, der startede først, beholder killet
@@ -672,13 +710,22 @@ async function liveRun() {
       KIT = KIT || await attempt('simulator and analysis files', () => loadKit(OUT)); await updateDeep(todo.map(([r, k]) => [r, k, read(`fights/${r.code}-${k.id}.json`, { players: {} })])); }
   } finally {
     const logs = list.filter(r => Date.now() - r.endTime < ACTIVE_MS).map(r => ({ code: r.code, title: r.title }))
-      .filter(l => { const r = index.reports.find(x => x.code === l.code); return !r || r.kills.length || !r.seen; }); // en ekstra log af samme raid vises ikke
+      .filter(l => { const r = index.reports.find(x => x.code === l.code); return r ? r.kills.length || !r.seen : !list.find(x => x.code === l.code).fights.some(f => isRaidBoss(f) && f.kill); }); // en ekstra log af samme raid, og pugs, vises ikke
+    if (await announce()) save();
     const changed = n > 0 || logs.map(l => l.code).join() !== (was.logs || []).map(l => l.code).join();
     if (changed) { save(); write('live.json', { at: index.updated, logs }); fs.writeFileSync('changed.txt', '1'); }
     if (raidTime() || logs.length) fs.writeFileSync('live.txt', '1');
     console.log(`Live: ${logs.length} logs running, ${n} new kills` + (points ? `, ${Math.round(points.pointsSpentThisHour)} of ${points.limitPerHour} points` : ''));
   }
 }
+
+// Oprydning: dungeon-bosser og tomme logs fra før filteret (kun 10-, 20- og 40-mands raids)
+for (const r of index.reports) {
+  const out = r.kills.filter(k => k.size && k.size <= 5); if (!out.length) continue;
+  r.kills = r.kills.filter(k => !out.includes(k));
+  for (const [n, c] of Object.entries(r.chars || {})) { for (const k of out) delete c.k[k.id]; if (!Object.keys(c.k).length) delete r.chars[n]; }
+}
+index.reports = index.reports.filter(r => r.kills.length || r.wipes || r.seen || Object.keys(r.chars || {}).length || Date.now() - r.start < 864e5 * 2);
 
 // ---------- Kør ----------
 // FAST REGEL (ønsket af Topform 22/12-2026): de seneste logs hentes altid først, i alle trin. Nye trin skal følge samme orden.
@@ -700,6 +747,7 @@ if (!WCL_ID || !WCL_SECRET) {
     const startOf = new Map(index.reports.map(r => [r.code, r.start])), when = code => startOf.get(code) ?? Infinity;
     const byDate = [...logs].sort((a, b) => (when(a[0]) === when(b[0]) ? 0 : when(b[0]) > when(a[0]) ? 1 : -1));
     for (const [code, host] of byDate) await attempt('report ' + code, () => updateReport(host, code));
+    await announce();
     save();
     // Nyeste raids først
     const recent = index.reports.filter(r => Date.now() - r.start < PARSE_MS);
