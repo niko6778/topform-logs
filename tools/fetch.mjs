@@ -241,6 +241,7 @@ async function discover(found) {
 }
 
 // ---------- 2. Rapport: bosser, spillere, parses ----------
+const killsOf = code => { const r = index.reports.find(x => x.code === code); return r ? r.kills.length : 0; };
 async function updateReport(host, code) {
   const old = index.reports.find(r => r.code === code);
   const age = old ? Date.now() - old.start : 0;
@@ -269,8 +270,9 @@ async function updateReport(host, code) {
       pug: old && old.pug !== undefined ? old.pug : (index.pugs || []).includes(code) && !TEAMS_CFG.some(t => (t.reports || []).includes(code)),
     };
     if (!rep.pug) delete rep.pug;
-    // Samme kill logget af to personer tælles én gang
-    rep.kills = rep.kills.filter(k => !index.reports.some(o => o.code !== code && o.start <= rep.start && o.kills.some(x => x.enc === k.enc && Math.abs(o.start + x.endTime - rep.start - k.endTime) < 30e3)));
+    // Samme kill logget af to personer tælles én gang: loggen der allerede har det, beholder det (også når en ekstra log af raidet først kommer til senere)
+    const had = k => !!old && old.kills.some(x => x.id === k.id);
+    rep.kills = rep.kills.filter(k => !index.reports.some(o => o.code !== code && (o.start <= rep.start || !had(k)) && o.kills.some(x => x.enc === k.enc && Math.abs(o.start + x.endTime - rep.start - k.endTime) < 30e3)));
     if (old) index.reports[index.reports.indexOf(old)] = rep; else index.reports.push(rep);
     index.reports.sort((a, b) => b.start - a.start);
   }
@@ -690,7 +692,7 @@ async function liveRun() {
   const d = await gql(`{ reportData { g: reports(guildID:${index.guildId}, startTime:${since}, limit:15) { data { ${body} } } ${linked.map((c, i) => `r${i}: report(code:${q(c)}) { ${body} }`).join('\n')} } }`, {}, 3);
   const rd = d.reportData || {}, rows = new Map();
   for (const r of [...((rd.g && rd.g.data) || []), ...Object.entries(rd).filter(([k]) => k !== 'g').map(([, v]) => v)]) if (r && r.endTime > since && !index.rejected.includes(r.code)) rows.set(r.code, r);
-  const list = [...rows.values()].filter(r => (r.fights || []).some(isRaidBoss)).sort((a, b) => a.startTime - b.startTime);
+  const list = [...rows.values()].filter(r => (r.fights || []).some(isRaidBoss)).sort((a, b) => killsOf(b.code) - killsOf(a.code) || a.startTime - b.startTime); // loggen der har raidets kills, får også de næste
   for (const r of list) {
     const n = (r.fights || []).filter(f => isRaidBoss(f) && f.kill).length, known = index.reports.find(x => x.code === r.code);
     if (n > (known ? known.seen ?? known.kills.length : 0)) await attempt('report ' + r.code, () => updateReport('forever.warcraftlogs.com', r.code));
@@ -745,7 +747,8 @@ if (!WCL_ID || !WCL_SECRET) {
     console.log(`Logs: ${logs.size}`);
     // Helt nye logs først (dem kender vi ikke datoen på endnu), derefter efter dato
     const startOf = new Map(index.reports.map(r => [r.code, r.start])), when = code => startOf.get(code) ?? Infinity;
-    const byDate = [...logs].sort((a, b) => (when(a[0]) === when(b[0]) ? 0 : when(b[0]) > when(a[0]) ? 1 : -1));
+    const day = code => Math.floor(when(code) / 864e5); // samme aften: loggen med raidets kills først, så to logs af samme raid ikke deler dem
+    const byDate = [...logs].sort(([a], [b]) => (day(a) === day(b) ? killsOf(b) - killsOf(a) || (when(a) === when(b) ? 0 : when(a) - when(b)) : day(b) > day(a) ? 1 : -1));
     for (const [code, host] of byDate) await attempt('report ' + code, () => updateReport(host, code));
     await announce();
     save();
