@@ -1,4 +1,5 @@
-node --check tools/fetch.mjs || exit 1
-git fetch -q --depth 1 origin gh-pages; mkdir -p a; git archive FETCH_HEAD data | tar -x -C a
-d() { node -e 'const j=JSON.parse(require("fs").readFileSync("a/data/index.json"));const k=j.reports.flatMap(r=>r.kills.map(x=>[r.code,x.enc,r.start+x.endTime]));let n=0;k.forEach((a,i)=>k.slice(i+1).forEach(b=>{if(a[1]===b[1]&&Math.abs(a[2]-b[2])<3e4)n++}));console.log("GOT kills",k.length,"doubles",n,j.reports.filter(r=>/^(4Wch|yrWC|38ZK|7q48)/.test(r.code)).map(r=>r.code.slice(0,4)+":"+r.kills.length).join(" "))'; }
-d; WCL_ID=x WCL_SECRET=y STEP=2 T0=$(( ($(date +%s) - 3600) * 1000 )) RAID_TIME=0 node --import ./lab/mockf.mjs tools/fetch.mjs a/data live | sed 's/^/GOT /'; d
+# Må et job starte sin afløser med jobbets egen nøgle, og passer den danske tid på GitHubs maskine?
+r() { case $1 in 1*|4*) [ "${1#?}" -ge 0800 ] && [ "${1#?}" -lt 2245 ] ;; *) false ;; esac; }
+for d in "2026-12-28 16:21" "2026-12-28 21:44" "2026-12-28 21:45" "2026-12-31 07:00" "2026-12-31 06:59" "2026-12-29 12:00" "2027-07-05 20:44" "2027-07-05 20:45"; do
+  n=$(TZ=Europe/Copenhagen date -d "$d UTC" +%u%H%M); echo "GOT $d UTC -> $n $(r $n && echo raidday || echo no)"; done
+GH_TOKEN=$TOKEN gh workflow run update.yml --repo "$GITHUB_REPOSITORY" --ref main && echo "GOT dispatch ok" || echo "GOT dispatch FAILED"

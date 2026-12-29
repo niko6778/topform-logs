@@ -6,6 +6,7 @@ on:
     paths: ['lab/**', 'tools/**']
 permissions:
   contents: write
+  actions: write
 concurrency:
   group: lab
   cancel-in-progress: true
@@ -21,6 +22,7 @@ jobs:
       - env:
           WCL_ID: ${{ secrets.WCL_ID }}
           WCL_SECRET: ${{ secrets.WCL_SECRET }}
+          TOKEN: ${{ github.token }}
         run: bash lab/run.sh
       - if: always()
         uses: actions/upload-artifact@v4
