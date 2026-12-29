@@ -54,8 +54,14 @@ jobs:
           failed=0
           start=$(date +%s)
           last=0
+          # Raid-dage (mandag og torsdag 8:00-22:45 dansk tid): bliv kørende, til raidet er slut. GitHub springer tit planlagte
+          # starter over i timevis (28/12: ingen fra 18:23 til 21:51), så vi kan ikke regne med, at en ny kørsel begynder i tide
+          raidday() {
+            now=$(TZ=Europe/Copenhagen date +%u%H%M)
+            case $now in 1*|4*) [ "${now#?}" -ge 0800 ] && [ "${now#?}" -lt 2245 ] ;; *) false ;; esac
+          }
           put() { publish && last=$(date +%s) && rm -f changed.txt; }
-          # Vent på nye point. Imens kigges der efter nye boss kills: hvert 2. minut når I raider, ellers hvert kvarter
+          # Vent på nye point. Imens kigges der efter nye boss kills: hvert 2. minut når I raider, hvert 5. på raid-dage, ellers hvert kvarter
           watch() {
             until=$(( $(date +%s) + $1 ))
             while [ "$(date +%s)" -lt "$until" ]; do
@@ -63,7 +69,7 @@ jobs:
               timeout 600 node tools/fetch.mjs pub/data live || echo "Live check failed, trying again"
               # Højst én udgivelse hvert 4. minut (GitHub Pages tåler ikke flere)
               if [ -f changed.txt ] && [ $(( $(date +%s) - last )) -ge 240 ]; then put || echo "Publishing failed, trying again"; fi
-              pause=900; [ ! -f live.txt ] || pause=120
+              pause=900; ! raidday || pause=300; [ ! -f live.txt ] || pause=120
               left=$(( until - $(date +%s) ))
               [ "$left" -gt 0 ] || break
               [ "$left" -ge "$pause" ] || pause=$left
@@ -75,10 +81,13 @@ jobs:
             node tools/fetch.mjs pub/data || failed=1
             put
             if [ -f more.txt ]; then wait=$(cat more.txt)
-            elif [ -f live.txt ]; then wait=3000
+            elif [ -f live.txt ] || raidday; then wait=3000
             else break; fi
-            # Stop i god tid før jobbets grænse; den næste planlagte kørsel tager over
-            [ $(( $(date +%s) - start + wait + 3600 )) -lt 19800 ] || break
+            # Stop i god tid før jobbets grænse. På raid-dage starter vi selv afløseren, ellers tager den næste planlagte over
+            [ $(( $(date +%s) - start + wait + 3600 )) -lt 19800 ] || {
+              if raidday; then GH_TOKEN=$TOKEN gh workflow run update.yml --repo "$GITHUB_REPOSITORY" --ref main || echo "Could not start the next run"; fi
+              break
+            }
             echo "Next full round in ${wait}s"
             watch "$wait"
           done
