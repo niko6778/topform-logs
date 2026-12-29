@@ -26,7 +26,7 @@ const save = (n, x) => fs.writeFileSync(`result/${n}.json`, JSON.stringify(x));
 const todo = [...rep.kills]; const work = async () => { while (todo.length) { const f = todo.shift(), key = `${f.enc}-${f.size || 0}-${f.diff || 0}`; try {
   save(`${code}-${f.id}`, await sunderFight(gql, code, f.id));
   const tops = ((await get(`raids/${key}.json`)) || { kills: [] }).kills, ref = { v: 1, kills: [], bad: [] };
-  for (const t of [{ guild: REFERENCE.guild, code: REFERENCE.code, fightID: REFERENCE.fights[f.enc] }, ...tops]) { if (ref.kills.length >= 3) break; if (!t.fightID || ref.kills.some(k => k.guild === t.guild)) continue; try { const g = await sunderFight(gql, t.code, t.fightID); ref.kills.push({ guild: t.guild, code: t.code, fight: t.fightID, dur: g.dur, b: g.b }); } catch (e) { ref.bad.push(t.code); console.log('GOT bad', t.guild, e.message); } }
+  for (const t of [{ guild: REFERENCE.guild, code: REFERENCE.code, fightID: REFERENCE.fights[f.enc] }, ...tops]) { if (ref.kills.length >= 3) break; if (!t.fightID || ref.kills.some(k => k.guild === t.guild)) continue; try { const g = await sunderFight(gql, t.code, t.fightID); if (g.partial) throw new Error('partial'); ref.kills.push({ guild: t.guild, code: t.code, fight: t.fightID, dur: g.dur, b: g.b }); } catch (e) { ref.bad.push(t.code); console.log('GOT bad', t.guild, e.message); } }
   save(`ref-${key}`, ref); console.log('GOT', f.name, ref.kills.map(k => k.guild).join(', '));
 } catch (e) { console.log('GOT FAIL', f.name, e.stack); } } };
 await Promise.all([work(), work(), work(), work()]);
