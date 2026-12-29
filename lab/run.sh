@@ -1,1 +1,1 @@
-node lab/debuff.mjs
+node lab/hits.mjs
