@@ -1,1 +1,1 @@
-node lab/hits.mjs
+node lab/sun.mjs
