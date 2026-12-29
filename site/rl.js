@@ -35,7 +35,7 @@ const RL_CONSUMES = [
 const RL_BUFFS = [['Intellect', /arcane (intellect|brilliance)/i, 'Mage'], ['Mark of the Wild', /(mark|gift) of the wild/i, 'Druid'], ['Fortitude', /fortitude/i, 'Priest'], ['Blessing', /blessing of/i, 'Paladin'], ['Spirit', /divine spirit|prayer of spirit/i, 'Priest']];
 // Boss-debuffs raidet bør holde oppe: hvem der kan lægge dem, hvor længe de varer, mål for oppetid og hvad de gør
 const RL_DUTIES = [
-  { name: 'Sunder Armor', re: /sunder armor/i, cls: 'Warrior', dur: 30, target: 0.9, what: 'Lowers the boss\'s armor (5 stacks), so all physical damage – melee, hunters, pets – hits harder. Usually the tank keeps it up.' },
+  { name: 'Sunder Armor', stacks: 5, re: /sunder armor/i, cls: 'Warrior', dur: 30, target: 0.9, what: 'Lowers the boss\'s armor (5 stacks), so all physical damage – melee, hunters, pets – hits harder. Usually the tank keeps it up. The number is the time with all 5 stacks, when the log has it. See the build-up below.' },
   { name: 'Faerie Fire', re: /faerie fire/i, cls: 'Druid', dur: 40, target: 0.9, what: 'Lowers the boss\'s armor, so all physical damage hits harder. Stacks with Sunder Armor. One druid is enough.' },
   { name: "Hunter's Mark", re: /hunter's mark/i, cls: 'Hunter', dur: 120, target: 0.9, what: 'Raises ranged attack power against the boss for every hunter (and attack power for melee if improved). One hunter is enough.' },
   { name: 'Demoralizing Shout/Roar', re: /demoralizing (shout|roar)/i, cls: ['Warrior', 'Druid'], dur: 30, target: 0.8, what: 'Lowers the boss\'s attack power, so the tank takes less damage. Mostly a tank job on bosses that hit in melee.' },
@@ -122,7 +122,7 @@ async function viewRL(h) {
   const mine = list.filter(x => x.code === h.get('r')), pool = mine.length ? mine : list.filter(x => x.code === list[0].code);
   const rep = pool.find(x => String(x.cap) === h.get('s')) || [...pool].sort((a, b) => b.kills.length - a.kills.length)[0]; RL.rep = rep;
   const picker = rlPicker(list, rep);
-  const load = async (rep, f) => (await Promise.all([getJson(`fights/${rep.code}-${f.id}.json`), getJson(`deep/${rep.code}-${f.id}.json`).catch(() => null)]).then(([d, deep]) => (d ? { f, rep, d: { ...d, deb: deep && deep.deb } } : null)));
+  const load = async (rep, f) => (await Promise.all([getJson(`fights/${rep.code}-${f.id}.json`), getJson(`deep/${rep.code}-${f.id}.json`).catch(() => null), ...sunFiles(rep, f)]).then(([d, deep, sun, sunRef]) => (d ? { f, rep, d: { ...d, deb: deep && deep.deb, sun, sunRef } } : null)));
   const fights = (await Promise.all(rep.kills.map(f => load(rep, f)))).filter(Boolean).sort((a, b) => inWeek(a) - inWeek(b));
   if (!fights.length) return head + picker + '<div class="card"><p class="empty">This raid is not analysed yet.</p></div>';
   // Boss plan dækker hele raid-ugen: også bosserne fra holdets anden aften, i den rækkefølge de blev dræbt
@@ -133,7 +133,7 @@ async function viewRL(h) {
     lockTops[f.enc] = (await Promise.all(specs.map(spec => getJson(`tops/${topKey(f, { cls: 'Warlock', spec, role: 'dps' })}.json`).catch(() => null)))).flatMap(x => (x && x.tops) || []); }));
   const curses = curseRows(fights, lockTops);
   await Promise.all([bossNotesLoad(week), nextLoad(rep)]);
-  return head + picker + rlBossPlan(week, curseRows(week, lockTops)) + await rlNext(rep) + rlSummary(fights) + rlPlayers(fights) + rlDuties(fights, curses);
+  return head + picker + rlBossPlan(week, curseRows(week, lockTops)) + await rlNext(rep) + rlSummary(fights) + rlPlayers(fights) + rlDuties(fights, curses) + rlSunder(fights);
 }
 
 // Pr. spiller over alle kills i raidet
@@ -209,7 +209,8 @@ function rlDutyStatus(fights) {
     for (const x of RL_DUTIES) {
       const can = ps.filter(([, p]) => dutyFits(x, p));
       if (can.length < (x.min || 1)) continue; // ingen (eller for få) i raidet kan lægge den – fx Judgement of Light kræver 2 paladins
-      const u = dutyUptime(x, ps, lenMs, d.deb);
+      const u = dutyUptime(x, ps, lenMs, d.deb), sun = x.stacks ? sunDuty({ f, d }) : null;
+      if (sun) { out.push({ boss: f.name, x, name: x.name, up: sun.up, who: sun.who, measured: true, can: can.map(([n]) => n), status: !sun.who.length ? 'missing' : sun.up >= sun.aim - 0.03 ? 'ok' : sun.up >= sun.aim * 0.7 ? 'low' : 'bad' }); continue; }
       if (x.passive && !u.measured) { out.push({ boss: f.name, x, name: x.name, ...u, can: can.map(([n]) => n), status: 'unknown' }); continue; } // talent, castes ikke
       out.push({ boss: f.name, x, name: x.name, ...u, can: can.map(([n]) => n), status: !u.who.length ? 'missing' : u.up >= x.target ? 'ok' : u.up >= x.target * 0.7 ? 'low' : 'bad' });
     }
@@ -388,7 +389,8 @@ async function rlNext(rep) {
   NX.rep = rep; NX.cur = cur.f.enc; NX.f = cur.f;
   const [m, ref] = await Promise.all([getJson(`mech/${cur.rep.code}-${cur.f.id}.json`).catch(() => null), getJson(`mech/ref-${cur.f.enc}-${cur.f.size || 0}-${cur.f.diff || 0}.json`).catch(() => null)]);
   const say = nxSay(cur.f), items = nxItems(rep, cur.f), have = new Set(items.flatMap(([, x]) => [x.text, x.src]));
-  const tips = planTips(cur.rep, cur.f, m && m.v === 1 ? m : null, ref && ref.v === 1 ? ref : null).filter(t => !have.has(t.slice(0, 300))); NX.tips = tips;
+  const [cd, sun, sunRef] = await Promise.all([getJson(`fights/${cur.rep.code}-${cur.f.id}.json`).catch(() => null), ...sunFiles(cur.rep, cur.f)]);
+  const tips = [...planTips(cur.rep, cur.f, m && m.v === 1 ? m : null, ref && ref.v === 1 ? ref : null), ...(cd ? sunTips({ f: cur.f, d: { ...cd, sun, sunRef } }) : [])].filter(t => !have.has(t.slice(0, 300))); NX.tips = tips;
   const pen = (key, what) => `<button class="btn small ghost" data-nxedit="${esc(key)}" title="${what}" aria-label="${what}">✎</button>`;
   const line = ([id, x], i, g) => NX.edit === 'i:' + id ? nxEdit('i:' + id, x.text) : `<li><span class="nx-move"><button data-nxmove="-1" data-id="${esc(id)}" ${i ? '' : 'disabled'} title="Move up" aria-label="Move up">▲</button><button data-nxmove="1" data-id="${esc(id)}" ${i < g.length - 1 ? '' : 'disabled'} title="Move down" aria-label="Move down">▼</button></span>
     <span class="nx-text">${esc(x.text)} <span class="muted small">${esc(x.by || '')}</span></span><select data-nxphase="${esc(id)}" aria-label="Phase">${[0, 1, 2, 3, 4, 5].map(p => `<option value="${p}" ${p === (x.ph || 0) ? 'selected' : ''}>${nxPhase(p, null, true)}</option>`).join('')}</select>${pen('i:' + id, 'Reword')}<button class="btn small ghost" data-nxdel="${esc(id)}" title="Remove" aria-label="Remove">✕</button></li>`;

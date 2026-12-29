@@ -673,3 +673,36 @@ nav.tabs a.on { background: var(--info-bg); box-shadow: inset 0 -2px 0 var(--acc
 #live[hidden] { display: none; }
 #live a { color: inherit; text-decoration: none; }
 .live-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #ff4d4d; margin-right: 6px; }
+
+/* Raid Leader: Sunder Armor, opbygningen */
+.sun h4 { margin: 18px 0 6px; }
+.sun-sum { font-size: 14px; line-height: 1.6; margin: 4px 0; }
+.sun-who td { vertical-align: top; }
+.sun-adv { min-width: 320px; line-height: 1.5; }
+.sun-adv div + div { margin-top: 4px; }
+.sun-row { display: grid; grid-template-columns: minmax(150px, 1.6fr) 90px 90px 90px 90px minmax(130px, 1.2fr); gap: 0 10px; align-items: center; }
+.sun-head { color: var(--muted); font-size: 11.5px; padding: 4px 0; }
+.sun details { border-top: 1px solid var(--line); }
+.sun summary { padding: 9px 0; list-style: none; }
+.sun summary::-webkit-details-marker { display: none; }
+.sun summary > span:first-child::before { content: '▸'; color: var(--muted); display: inline-block; width: 16px; }
+.sun details[open] summary > span:first-child::before { content: '▾'; }
+.sun summary:hover { background: var(--card-2); }
+.sun-body { padding: 2px 0 16px 16px; }
+.sun-body h5 { margin: 14px 0 6px; font-size: 13px; }
+.sun-body p { margin: 0 0 6px; }
+.sun-lane { display: grid; grid-template-columns: 110px 1fr; gap: 10px; align-items: center; height: 30px; }
+.sun-lane > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sun-lane > div { position: relative; height: 24px; margin: 0 14px; border-radius: 6px; background: var(--slot); }
+.sun-axis { height: 18px; } .sun-axis > div { background: none; height: 14px; }
+.sun-axis i { position: absolute; transform: translateX(-50%); font-style: normal; font-size: 11px; color: var(--muted); }
+.sun-lane b, .sun-n { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font-size: 11.5px; background: var(--info-bg); box-shadow: inset 0 0 0 1px var(--accent); color: var(--text); }
+.sun-lane b { position: absolute; top: 2px; transform: translateX(-50%); z-index: 1; background: var(--card); }
+.sun-lane b.full, .sun-n.full { box-shadow: inset 0 0 0 2px var(--ok); color: var(--ok); }
+.sun-lane b.miss, .sun-n.miss { box-shadow: inset 0 0 0 1px var(--bad); color: var(--bad); }
+.sun-lane s, .sun-key s { position: absolute; top: 9px; width: 6px; height: 6px; border-radius: 50%; background: var(--muted); transform: translateX(-50%); }
+.sun-lane u { position: absolute; top: 0; bottom: 0; border-left: 1px dashed var(--muted); opacity: .6; }
+.sun-key { margin: 10px 0 0; } .sun-key .sun-n { margin: 0 4px 0 12px; } .sun-key .sun-n:first-child { margin-left: 0; }
+.sun-key s { position: static; display: inline-block; transform: none; margin: 0 4px 1px 12px; }
+.sun-key u { display: inline-block; height: 12px; border-left: 1px dashed var(--muted); margin: 0 6px -2px 12px; }
+@media (max-width: 700px) { .sun-row { grid-template-columns: 1fr 64px 64px; } .sun-row > span:nth-child(4), .sun-row > span:nth-child(5) { display: none; } .sun-row > span:nth-child(6) { grid-column: 1 / -1; padding-left: 16px; } .sun-lane { grid-template-columns: 70px 1fr; } }

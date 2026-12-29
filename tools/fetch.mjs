@@ -13,6 +13,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { loadKit, deepFight, deepTank, addPulls } from './deep.mjs';
 import { mechFight, REFERENCE } from './mech.mjs';
+import { sunderFight } from './sunder.mjs';
 const { summarize, matchRoster, looseName, talentSplit, fixSpec, swingsOf, targetsOf } = createRequire(import.meta.url)('../site/calc.js');
 
 const OUT = process.argv[2] || 'data', LIVE = process.argv[3] === 'live';
@@ -38,7 +39,7 @@ const LINKED = new Set();      // logs nogen selv har sendt ind (#logs, logs.txt
 let DISCORD = null;            // links i #logs lige nu (null = kunne ikke læses)
 const END = Date.now() + 55 * 60e3; // én omgang; jobbet venter selv på nye point og kører en ny omgang
 
-for (const d of ['', 'deep', 'fights', 'tops', 'peers', 'raids', 'mech']) fs.mkdirSync(path.join(OUT, d), { recursive: true });
+for (const d of ['', 'deep', 'fights', 'tops', 'peers', 'raids', 'mech', 'sunder']) fs.mkdirSync(path.join(OUT, d), { recursive: true });
 const read = (f, def) => { try { return JSON.parse(fs.readFileSync(path.join(OUT, f), 'utf8')); } catch { return def; } };
 const compact = (k, v) => (typeof v === 'number' && !Number.isInteger(v) ? Math.round(v * 1e4) / 1e4 : v);
 const write = (f, o) => fs.writeFileSync(path.join(OUT, f), JSON.stringify(o, compact));
@@ -344,6 +345,31 @@ async function updateMech(fights) {
     const known = fight.size === REFERENCE.size && REFERENCE.fights[fight.enc];
     const top = known ? { guild: REFERENCE.guild, code: REFERENCE.code, fightID: known } : (read(`raids/${raidKey(fight)}.json`, { kills: [] }).kills || [])[0];
     if (top) await get(`mech/ref-${raidKey(fight)}.json`, `mechanics of ${top.guild} on ${fight.name}`, top.code, top.fightID, { guild: top.guild, code: top.code, fight: top.fightID });
+  }
+}
+
+// ---------- Sunder Armor pr. kill: opbygning, 5 stacks og hvem der kastede ----------
+// Målestokken er op til tre andre kills af samme boss: Unmuted (hvis de har den) og de hurtigste guilds. Den hentes kun én gang.
+async function updateSunder(fights) {
+  const ours = fights.filter(([rep]) => !rep.pug); // nyeste raid først, som resten
+  for (const [rep, fight] of ours) {
+    const file = `sunder/${rep.code}-${fight.id}.json`, cur = read(file, null);
+    if (cur && (cur.v === 1 || (cur.tries || 0) >= 3)) continue;
+    const got = await attempt('sunder on ' + fight.name, () => sunderFight(gql, rep.code, fight.id));
+    write(file, got || { tries: ((cur && cur.tries) || 0) + 1 });
+  }
+  for (const fight of new Map(ours.map(([, f]) => [raidKey(f), f])).values()) {
+    const file = `sunder/ref-${raidKey(fight)}.json`, ref = read(file, null) || { v: 1, kills: [], bad: [] };
+    const known = fight.size === REFERENCE.size && REFERENCE.fights[fight.enc], tops = read(`raids/${raidKey(fight)}.json`, { kills: [] }).kills || [];
+    const want = [...(known ? [{ guild: REFERENCE.guild, code: REFERENCE.code, fightID: known }] : []), ...tops];
+    for (const t of want) {
+      const key = `${t.code}/${t.fightID}`;
+      if (ref.kills.length >= 3) break;
+      if (ref.bad.includes(key) || ref.kills.some(k => k.guild === t.guild)) continue;
+      const got = await attempt(`sunder of ${t.guild} on ${fight.name}`, () => sunderFight(gql, t.code, t.fightID));
+      if (got && !got.partial) ref.kills.push({ guild: t.guild, code: t.code, fight: t.fightID, dur: got.dur, b: got.b }); else ref.bad.push(key);
+      write(file, ref);
+    }
   }
 }
 
@@ -706,7 +732,7 @@ async function liveRun() {
   try {
     for (const [rep, fight] of todo) {
       const res = await attempt(`${rep.code} ${fight.name}`, () => updateFight(rep, fight));
-      if (res) { n++; await updateMech([[rep, fight]]); }
+      if (res) { n++; await updateMech([[rep, fight]]); await updateSunder([[rep, fight]]); }
     }
     if (n) { if (raidTime()) keep = 300; // den dybe analyse må ikke tage pointene fra de næste kills; ellers kommer den efter raidet
       KIT = KIT || await attempt('simulator and analysis files', () => loadKit(OUT)); await updateDeep(todo.map(([r, k]) => [r, k, read(`fights/${r.code}-${k.id}.json`, { players: {} })])); }
@@ -764,6 +790,7 @@ if (!WCL_ID || !WCL_SECRET) {
     }
     for (const [rep, fight] of fights) await attempt('extras ' + fight.name, () => backfillExtras(rep, fight));
     await updateMech(fights);
+    await updateSunder(fights);
     if (saveForRaid()) keep = RAID_KEEP; // sammenligninger må ikke bruge de point, aftenens kills skal bruge
     await updateDeep(fights);
     // Raids fra den seneste uge holdes opdateret mod de bedste. Ældre raids får det, de mangler, og røres så ikke mere
