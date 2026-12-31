@@ -2,21 +2,22 @@ import fs from 'node:fs';
 // Umbrinoth: comp, og hvad de hurtigste kills gør ved adds
 const { WCL_ID, WCL_SECRET } = process.env, API = 'https://www.warcraftlogs.com/api/v2/client';
 const token = (await (await fetch('https://www.warcraftlogs.com/oauth/token', { method: 'POST', headers: { Authorization: 'Basic ' + Buffer.from(WCL_ID.trim() + ':' + WCL_SECRET.trim()).toString('base64'), 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'grant_type=client_credentials' })).json()).access_token;
-let spent = 0;
+let spent = 0, resetIn = 0;
 async function gql(query) {
   if (spent > 750) throw new Error('point budget reached');
   const r = await fetch(API, { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ query: query.replace(/\}\s*$/, ' rateLimitData { pointsSpentThisHour pointsResetIn } }') }) });
   if (r.status === 429) throw new Error('429 no points left');
   const j = await r.json();
   if (j.errors) console.log('ERR', JSON.stringify(j.errors).slice(0, 300));
-  if (j.data?.rateLimitData) spent = j.data.rateLimitData.pointsSpentThisHour;
+  if (j.data?.rateLimitData) { spent = j.data.rateLimitData.pointsSpentThisHour; resetIn = j.data.rateLimitData.pointsResetIn; }
   return j.data;
 }
 fs.mkdirSync('result', { recursive: true });
-const un = t => (t && t.data) || t || {}, B = 'Umbrinoth', N_KILLS = 30;
+const un = t => (t && t.data) || t || {}, B = 'Umbrinoth', N_KILLS = 24;
 const enc = (await gql(`{ worldData { encounter(id:3488) { ${[['a', ''], ['s10', ', size:10'], ['s20', ', size:20']].map(([k, x]) => `${k}: fightRankings(metric:speed${x}, page:1)`).join(' ')} } } }`)).worldData.encounter;
 for (const k of ['a', 's10', 's20']) console.log('RANK', k, enc[k]?.count, enc[k]?.rankings?.length, enc[k]?.error || '', JSON.stringify((enc[k]?.rankings || []).map(r => [Math.round(r.duration / 1000), r.tanks, r.healers, r.melee, r.ranged, r.deaths])).slice(0, 2500));
-console.log('points before kills', spent);
+console.log('points before kills', spent, 'reset in', resetIn);
+if (spent > 450) { await new Promise(r => setTimeout(r, (resetIn + 1) * 1000)); spent = 0; }
 const list = [enc.s10, enc.a].find(x => x?.rankings?.length)?.rankings || [], seen = new Set(), picks = [];
 list.forEach((r, i) => { const g = r.guild?.name || r.report?.code; if (r.report?.code && !seen.has(g) && picks.length < N_KILLS) { seen.add(g); picks.push({ rank: i + 1, guild: g, dur: r.duration / 1000, date: new Date(r.startTime).toISOString().slice(0, 10), code: r.report.code, id: r.report.fightID }); } });
 const out = [];
