@@ -15,7 +15,7 @@ async function gql(query) {
 fs.mkdirSync('result', { recursive: true });
 const un = t => (t && t.data) || t || {}, B = 'Umbrinoth', N_KILLS = 30;
 const enc = (await gql(`{ worldData { encounter(id:3488) { ${[['a', ''], ['s10', ', size:10'], ['s20', ', size:20']].map(([k, x]) => `${k}: fightRankings(metric:speed${x}, page:1)`).join(' ')} } } }`)).worldData.encounter;
-for (const k of ['a', 's10', 's20']) console.log('RANK', k, enc[k]?.count, enc[k]?.rankings?.length, enc[k]?.error || '', JSON.stringify(enc[k]?.rankings?.[0]).slice(0, 700));
+for (const k of ['a', 's10', 's20']) console.log('RANK', k, enc[k]?.count, enc[k]?.rankings?.length, enc[k]?.error || '', JSON.stringify((enc[k]?.rankings || []).map(r => [Math.round(r.duration / 1000), r.tanks, r.healers, r.melee, r.ranged, r.deaths])).slice(0, 2500));
 console.log('points before kills', spent);
 const list = [enc.s10, enc.a].find(x => x?.rankings?.length)?.rankings || [], seen = new Set(), picks = [];
 list.forEach((r, i) => { const g = r.guild?.name || r.report?.code; if (r.report?.code && !seen.has(g) && picks.length < N_KILLS) { seen.add(g); picks.push({ rank: i + 1, guild: g, dur: r.duration / 1000, date: new Date(r.startTime).toISOString().slice(0, 10), code: r.report.code, id: r.report.fightID }); } });
