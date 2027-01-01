@@ -1,1 +1,1 @@
-node --check lab/umb.mjs && node lab/umb.mjs
+node --check lab/trash.mjs && node lab/trash.mjs
