@@ -1,0 +1,19 @@
+{
+  "about": "Raid teams. Only raids of the team's size (10, 20 or 40) count. A raid belongs to a team when one of its leaders or players is in it, or when it is listed under reports. Names are matched without spaces and accents, so 'Abe mad' also finds 'Abemad'. Other teams are named by the site: 20-man teams get the next letter (C, D …), 10-man teams get the letter of the 20-man team most of their players come from, doubled (AA, BB), or a new doubled letter (CC, DD …). The update job also picks up new logs that the leaders are in.",
+  "teams": [
+    {
+      "name": "Team A",
+      "size": 20,
+      "leaders": [],
+      "players": ["Protox Lea"],
+      "reports": ["38ZKRTMJxpDQfmL2"]
+    },
+    {
+      "name": "Team B",
+      "size": 20,
+      "leaders": ["Abe mad"],
+      "players": [],
+      "reports": ["cZwpdJnFT6PQ3jNf"]
+    }
+  ]
+}
